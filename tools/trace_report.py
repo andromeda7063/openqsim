@@ -42,17 +42,32 @@ def parse_requirements(requirements_path: Path) -> dict[str, dict[str, str]]:
     text = requirements_path.read_text(encoding="utf-8")
     requirements: dict[str, dict[str, str]] = {}
 
-    # 1. Parse table rows: ID | Requirement text | Priority
-    # Matches patterns like:
-    # FR-1.1 The system shall allow the user to create a new empty circuit. High
-    table_pattern = re.compile(
-        r"^\s*(FR-\d+\.\d+|NFR-\d+\.\d+)\b(.*?)(High|Medium|Low)\s*$",
-        re.MULTILINE,
+    # Parse each table entry as a block so wrapped descriptions and entries
+    # without an assigned priority remain visible in the report.
+    definitions_text = text.split("## 14. Data requirements", 1)[0].split("## 19. Traceability", 1)[
+        0
+    ]
+    requirement_pattern = re.compile(
+        r"^[ \t]{0,8}(FR-\d+\.\d+|NFR-\d+\.\d+)[ \t]{2,}", re.MULTILINE
     )
-    for match in table_pattern.finditer(text):
-        req_id = match.group(1).strip()
-        desc = re.sub(r"\s+", " ", match.group(2).strip())
-        priority = match.group(3).strip()
+    requirement_id_pattern = re.compile(r"^[ \t]{0,8}((?:FR|NFR)-\S+)[ \t]{2,}", re.MULTILINE)
+    matches = list(requirement_pattern.finditer(definitions_text))
+    for index, match in enumerate(matches):
+        req_id = match.group(1)
+        if req_id in requirements:
+            continue
+        block_end = (
+            matches[index + 1].start() if index + 1 < len(matches) else len(definitions_text)
+        )
+        block = definitions_text[match.end() : block_end].split("---", 1)[0]
+        priority_match = re.search(r"\b(High|Medium|Low)\s*(?=\n|$)", block)
+        priority = priority_match.group(1) if priority_match else "Unassigned"
+        description_text = (
+            block[: priority_match.start()] + block[priority_match.end() :]
+            if priority_match
+            else block
+        )
+        desc = re.sub(r"\s+", " ", description_text.strip())
         requirements[req_id] = {
             "id": req_id,
             "description": desc,
@@ -65,6 +80,8 @@ def parse_requirements(requirements_path: Path) -> dict[str, dict[str, str]]:
     for match in lc_pattern.finditer(text):
         lc_num = match.group(1).strip()
         req_id = f"LC-{lc_num}"
+        if req_id in requirements:
+            continue
         raw_desc = match.group(2).strip()
         desc = re.sub(r"\s+", " ", raw_desc)
         requirements[req_id] = {
@@ -73,6 +90,15 @@ def parse_requirements(requirements_path: Path) -> dict[str, dict[str, str]]:
             "priority": "High",
             "type": "LC",
         }
+
+    defined_ids = set(requirement_id_pattern.findall(definitions_text)) | {
+        f"LC-{number}" for number in re.findall(r"\*\*LC-([^\.\s]+)\.\*\*", text)
+    }
+    omitted_ids = defined_ids - requirements.keys()
+    if omitted_ids:
+        raise ValueError(
+            f"Could not parse requirement definitions: {', '.join(sorted(omitted_ids))}"
+        )
 
     return requirements
 
@@ -86,11 +112,13 @@ def collect_test_markers(test_dirs: list[str]) -> tuple[dict[str, list[str]], in
     sys.stdout = io.StringIO()
     sys.stderr = io.StringIO()
     try:
-        pytest.main(["--collect-only", "-q", *test_dirs], plugins=[collector])
+        result = pytest.main(["--collect-only", "-q", *test_dirs], plugins=[collector])
     finally:
         sys.stdout = old_stdout
         sys.stderr = old_stderr
 
+    if result != pytest.ExitCode.OK:
+        raise RuntimeError(f"Pytest collection failed with exit code {result}")
     return dict(collector.req_to_tests), collector.collected_test_count
 
 
@@ -104,6 +132,7 @@ def generate_report(
     total_reqs = len(requirements)
     high_reqs = [r for r, d in requirements.items() if d["priority"] == "High"]
     med_reqs = [r for r, d in requirements.items() if d["priority"] == "Medium"]
+    unassigned_reqs = [r for r, d in requirements.items() if d["priority"] == "Unassigned"]
 
     high_covered = [r for r in high_reqs if r in req_to_tests and len(req_to_tests[r]) > 0]
     med_covered = [r for r in med_reqs if r in req_to_tests and len(req_to_tests[r]) > 0]
@@ -120,20 +149,21 @@ def generate_report(
         f"- **Total Requirements Defined**: {total_reqs}",
         f"  - **High Priority (FR, NFR, LC)**: {len(high_reqs)}",
         f"  - **Medium Priority**: {len(med_reqs)}",
+        f"  - **Priority Unassigned**: {len(unassigned_reqs)}",
         f"- **Total Tests Collected**: {test_count}",
-        f"- **Requirements Covered**: {len(all_covered)} / {total_reqs} ({len(all_covered) / total_reqs * 100:.1f}%)",
-        f"- **High-Priority Coverage**: {len(high_covered)} / {len(high_reqs)} ({len(high_covered) / len(high_reqs) * 100:.1f}%)",
-        f"- **Medium-Priority Coverage**: {len(med_covered)} / {len(med_reqs)} ({len(med_covered) / len(med_reqs) * 100:.1f}%)",
+        f"- **Requirements with automated test links**: {len(all_covered)} / {total_reqs} ({len(all_covered) / total_reqs * 100:.1f}%)",
+        f"- **High-Priority Requirements with automated test links**: {len(high_covered)} / {len(high_reqs)} ({len(high_covered) / len(high_reqs) * 100:.1f}%)",
+        f"- **Medium-Priority Requirements with automated test links**: {len(med_covered)} / {len(med_reqs)} ({len(med_covered) / len(med_reqs) * 100:.1f}%)",
         "",
-        "## 2. Coverage Gaps",
+        "## 2. Automated Test-Link Gaps",
         "",
-        "### High-Priority Requirements with NO Test",
+        "### High-Priority Requirements with NO Automated Test Link",
         "",
     ]
 
     if high_missing:
         lines.append(
-            f"**WARNING: {len(high_missing)} High-priority requirements lack automated test coverage:**"
+            f"**WARNING: {len(high_missing)} high-priority requirements have no automated test link:**"
         )
         lines.append("")
         for req_id in sorted(high_missing):
@@ -142,12 +172,12 @@ def generate_report(
         lines.append("")
     else:
         lines.append(
-            "**None.** All High-priority functional requirements, non-functional requirements, "
-            "and lifecycle rules (100%) have automated test coverage."
+            "**None.** Every high-priority requirement has at least one marked automated test. "
+            "A marker is a traceability link, not evidence that the requirement passes."
         )
         lines.append("")
 
-    lines.append("### Medium-Priority Requirements with NO Test")
+    lines.append("### Medium-Priority Requirements with NO Automated Test Link")
     lines.append("")
     if med_missing:
         for req_id in sorted(med_missing):
@@ -156,15 +186,49 @@ def generate_report(
         lines.append("")
     else:
         lines.append(
-            "**None.** All Medium-priority requirements (100%) have automated test coverage."
+            "**None.** Every medium-priority requirement has at least one marked automated test. "
+            "A marker is a traceability link, not evidence that the requirement passes."
         )
         lines.append("")
 
     lines.extend(
         [
+            "### Requirements without an assigned priority",
+            "",
+        ]
+    )
+    if unassigned_reqs:
+        lines.append(
+            "Priority is not assigned in `docs/requirements.md`; no priority has been inferred:"
+        )
+        lines.extend(
+            f"- **{req_id}**: {requirements[req_id]['description']}"
+            for req_id in sorted(unassigned_reqs)
+        )
+    else:
+        lines.append("**None.**")
+    lines.extend(
+        [
+            "",
+            "### Manual acceptance procedures (not automated coverage)",
+            "",
+            (
+                "The requirements traceability table identifies manual verification. "
+                "These checklist entries are procedures, not evidence that they have been run:"
+            ),
+            "",
+            "| Requirement IDs | Manual procedure |",
+            "|---|---|",
+            "| FR-4.17–FR-4.23, NFR-2.8 | `docs/acceptance-checklist.md`, Rotatable Bloch Views and Window Management |",
+            "",
+        ]
+    )
+
+    lines.extend(
+        [
             "## 3. Full Traceability Matrix",
             "",
-            "| Requirement ID | Priority | Description | Test Count | Covering Tests |",
+            "| Requirement ID | Priority | Description | Automated Test Count | Automated Test Links |",
             "|---|---|---|---|---|",
         ]
     )
@@ -214,9 +278,13 @@ def main() -> int:
         print(f"Error: Requirements file not found: {req_file}", file=sys.stderr)
         return 1
 
-    requirements = parse_requirements(req_file)
-    test_dirs = ["libqsim/tests", "qsim-gui/tests", "tests/acceptance"]
-    req_to_tests, test_count = collect_test_markers(test_dirs)
+    try:
+        requirements = parse_requirements(req_file)
+        test_dirs = ["libqsim/tests", "qsim-gui/tests", "tests/acceptance"]
+        req_to_tests, test_count = collect_test_markers(test_dirs)
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"Error generating traceability report: {error}", file=sys.stderr)
+        return 1
 
     generate_report(requirements, req_to_tests, test_count, output_file)
 
@@ -229,11 +297,11 @@ def main() -> int:
     print(f"Total Requirements Parsed: {len(requirements)}")
     print(f"Total Tests Collected:     {test_count}")
     print(f"High-Priority Requirements: {len(high_reqs)}")
-    print(f"High-Priority Missing:      {len(high_missing)}")
+    print(f"High-Priority Missing Test Links: {len(high_missing)}")
     if high_missing:
         print(f"High-Priority Gaps: {high_missing}")
     else:
-        print("High-Priority Gaps: NONE (100% covered)")
+        print("High-Priority Test Links: COMPLETE")
     print(f"Traceability Report Written: {output_file}")
     print("==================================================")
 
