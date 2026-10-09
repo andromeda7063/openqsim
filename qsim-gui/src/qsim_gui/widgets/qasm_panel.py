@@ -3,6 +3,7 @@
 import re
 from collections.abc import Callable
 
+from libqsim.domain.models import Circuit
 from libqsim.qasm.exporter import export_text
 from libqsim.qasm.importer import QasmError, import_text
 from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat, QTextDocument
@@ -55,6 +56,7 @@ class QasmPanel(QWidget):
         self._adapter = adapter
         self._on_apply = on_apply
         self._updating = False
+        self._synced_circuit: Circuit | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
@@ -88,9 +90,13 @@ class QasmPanel(QWidget):
         self._sync_from_circuit()
 
     def _sync_from_circuit(self) -> None:
+        circuit = self._adapter.circuit
+        if circuit == self._synced_circuit:
+            return
         self._updating = True
-        self.editor.setPlainText(export_text(self._adapter.circuit))
+        self.editor.setPlainText(export_text(circuit))
         self._updating = False
+        self._synced_circuit = circuit
         self._validate_text()
 
     def _validate_text(self) -> None:

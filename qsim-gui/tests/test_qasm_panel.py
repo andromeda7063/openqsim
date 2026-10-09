@@ -7,6 +7,7 @@ import pytest
 from libqsim.application.operations import place_gate
 from libqsim.application.session import EditorSession
 from libqsim.domain.models import GateType
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QApplication
 from qsim_gui.state import SessionAdapter
 from qsim_gui.widgets.qasm_panel import QasmPanel
@@ -93,3 +94,58 @@ def test_qasm_panel_highlights_qasm_tokens(qapp: QApplication) -> None:
         and item.format.foreground().color().name() == "#82aaff"
         for item in gate_formats
     )
+
+
+@pytest.mark.req("FR-7.8")
+@pytest.mark.parametrize("action", ["run", "save", "save_as", "snapshot"])
+def test_status_only_session_updates_preserve_qasm_draft_and_editor_history(
+    qapp: QApplication, tmp_path, action: str
+) -> None:
+    adapter = SessionAdapter(EditorSession())
+    adapter.apply(place_gate(adapter.circuit, GateType.H, qubit=0, column=0))
+    adapter.apply(place_gate(adapter.circuit, GateType.X, qubit=1, column=1))
+    panel = QasmPanel(adapter, lambda _source: True)
+    panel.editor.insertPlainText("// unapplied draft\n")
+    draft = panel.editor.toPlainText()
+    cursor = QTextCursor(panel.editor.textCursor())
+    cursor.setPosition(8)
+    panel.editor.setTextCursor(cursor)
+    cursor_position = panel.editor.textCursor().position()
+
+    if action == "run":
+        adapter.run()
+    elif action == "save":
+        path = tmp_path / f"{action}.qcs"
+        assert adapter.session.save_as(path).ok
+        outcome = adapter.session.save()
+        assert outcome.ok
+    elif action == "save_as":
+        path = tmp_path / f"{action}.qcs"
+        outcome = adapter.session.save_as(path)
+        assert outcome.ok
+    else:
+        adapter.run(step_mode=True)
+        assert adapter.select_step(len(adapter.simulation_trace) - 1)
+        assert adapter.select_step(0)
+
+    assert panel.editor.toPlainText() == draft
+    assert panel.editor.textCursor().position() == cursor_position
+    panel.editor.undo()
+    assert "// unapplied draft" not in panel.editor.toPlainText()
+
+
+@pytest.mark.req("FR-7.8")
+def test_qasm_draft_survives_same_circuit_notification_and_resets_on_circuit_change(
+    qapp: QApplication,
+) -> None:
+    adapter = SessionAdapter(EditorSession())
+    panel = QasmPanel(adapter, lambda _source: True)
+    panel.editor.insertPlainText("// draft\n")
+    draft = panel.editor.toPlainText()
+
+    adapter.session.mark_saved()
+    assert panel.editor.toPlainText() == draft
+
+    adapter.apply(place_gate(adapter.circuit, GateType.H, qubit=1, column=0))
+    assert "// draft" not in panel.editor.toPlainText()
+    assert "h q[1];" in panel.editor.toPlainText()

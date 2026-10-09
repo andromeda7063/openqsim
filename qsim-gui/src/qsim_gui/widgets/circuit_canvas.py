@@ -487,8 +487,8 @@ class CircuitCanvas(QWidget):
             d_q, d_c = self._controller.drag_delta
             action = self._controller.end_drag_move(self._adapter.circuit, cell)
             self._move_feedback = None
-            self._clear_temporary_columns()
             if not self.rect().contains(pt):
+                self._clear_temporary_columns()
                 self.update()
                 return
             if cell is None and action == "move":
@@ -502,6 +502,7 @@ class CircuitCanvas(QWidget):
                     self.scroll_selection_into_view()
                 elif res.status == "rejected" and self._ui is not None:
                     self._ui.show_error("Move Error", "\n".join(res.messages))
+            self._clear_temporary_columns()
             self.update()
         elif self._controller.is_marquee_active:
             self._controller.marquee_end(self._adapter.circuit)

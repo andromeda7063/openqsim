@@ -3,7 +3,7 @@
 import pytest
 from libqsim.application.operations import place_gate, resize
 from libqsim.application.session import EditorSession
-from libqsim.domain.models import GateType
+from libqsim.domain.models import GatePlacement, GateType
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import (
     QDragEnterEvent,
@@ -192,6 +192,115 @@ def test_vertical_edge_scroll_and_move_cancellation(qapp: QApplication) -> None:
     assert not canvas._edge_repeat.isActive()
     assert session.circuit == before
     assert canvas.selection_controller.selection == frozenset({gate})
+
+
+def _move_to_temporary_column(
+    qapp: QApplication, *, blocked: bool = False
+) -> tuple[EditorSession, CircuitCanvas, QScrollArea, GatePlacement, tuple[int, int]]:
+    session = EditorSession()
+    session.apply(place_gate(session.circuit, GateType.H, 0, 0))
+    canvas, area = _area(qapp, session)
+    gate = next(p for p in session.circuit.placements if p.gate_type == GateType.H)
+    canvas.selection_controller.set_selection({gate})
+    sx, sy = canvas.grid_geometry.cell_center(0, 0)
+    canvas.mousePressEvent(
+        QMouseEvent(
+            QMouseEvent.Type.MouseButtonPress,
+            QPointF(sx, sy),
+            QPointF(sx, sy),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+    )
+    viewport = area.viewport()
+    edge = canvas.mapFrom(viewport, QPoint(viewport.width() - 2, sy))
+    canvas.mouseMoveEvent(
+        QMouseEvent(
+            QMouseEvent.Type.MouseMove,
+            QPointF(edge),
+            QPointF(edge),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+    )
+    canvas._begin_edge_scroll()
+    target_column = canvas.revealed_columns - 1
+    target = canvas.grid_geometry.cell_center(0, target_column)
+    if blocked:
+        session.apply(place_gate(session.circuit, GateType.X, 0, target_column))
+        target = canvas.grid_geometry.cell_center(0, target_column)
+    canvas.mouseMoveEvent(
+        QMouseEvent(
+            QMouseEvent.Type.MouseMove,
+            QPointF(*target),
+            QPointF(*target),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+    )
+    return session, canvas, area, gate, target
+
+
+@pytest.mark.req("FR-1.55", "FR-1.46")
+def test_mouse_move_release_commits_in_temporary_column(qapp: QApplication) -> None:
+    session, canvas, _area_widget, gate, target = _move_to_temporary_column(qapp)
+    assert canvas.revealed_columns > 5
+    assert canvas.move_preview
+    before_history = len(session._history._undo_stack)
+    canvas.mouseReleaseEvent(
+        QMouseEvent(
+            QMouseEvent.Type.MouseButtonRelease,
+            QPointF(*target),
+            QPointF(*target),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+    )
+    moved = session.circuit.placements[0]
+    assert (
+        moved.column
+        == canvas.grid_geometry.point_to_cell(
+            *target, num_qubits=session.circuit.num_qubits, num_columns=50
+        )[1]
+    )
+    assert moved != gate
+    assert len(session._history._undo_stack) == before_history + 1
+
+
+@pytest.mark.req("FR-1.55", "FR-1.46")
+def test_rejected_and_cancelled_moves_in_temporary_column_do_not_change_history(
+    qapp: QApplication,
+) -> None:
+    session, canvas, _area_widget, gate, target = _move_to_temporary_column(qapp, blocked=True)
+    before = session.circuit
+    before_history = len(session._history._undo_stack)
+    canvas.mouseReleaseEvent(
+        QMouseEvent(
+            QMouseEvent.Type.MouseButtonRelease,
+            QPointF(*target),
+            QPointF(*target),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+    )
+    assert session.circuit == before
+    assert len(session._history._undo_stack) == before_history
+    assert gate in canvas.selection_controller.selection
+
+    session2, canvas2, _area2, gate2, _target2 = _move_to_temporary_column(qapp)
+    before2 = session2.circuit
+    history2 = len(session2._history._undo_stack)
+    canvas2.keyPressEvent(
+        QKeyEvent(QKeyEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
+    )
+    assert session2.circuit == before2
+    assert len(session2._history._undo_stack) == history2
+    assert gate2 in canvas2.selection_controller.selection
 
 
 @pytest.mark.req("FR-1.55")
