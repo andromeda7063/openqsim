@@ -19,7 +19,7 @@ It performs exact, noiseless statevector simulation on a classical computer usin
 Qiskit Aer.
 
 **Version:** 0.1.0  
-**License:** Educational and prototyping desktop software  
+**License:** MIT License
 **Environment:** Fully offline
 """
 

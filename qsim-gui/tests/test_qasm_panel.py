@@ -10,6 +10,7 @@ from libqsim.domain.models import GateType
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QApplication
 from qsim_gui.state import SessionAdapter
+from qsim_gui.theme import Theme, apply_theme
 from qsim_gui.widgets.qasm_panel import QasmPanel
 
 
@@ -36,11 +37,13 @@ def test_qasm_panel_shows_export_and_tracks_circuit_changes(qapp: QApplication) 
 
 @pytest.mark.req("FR-7.8", "FR-6.11")
 def test_qasm_panel_reports_invalid_syntax_and_unsupported_subset(qapp: QApplication) -> None:
+    apply_theme(qapp, Theme.DARK)
     panel = QasmPanel(SessionAdapter(EditorSession()), lambda _source: True)
 
     panel.editor.setPlainText('OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2]\nh q[0];\n')
     assert "Syntax error" in panel.status.text()
     assert not panel.apply_button.isEnabled()
+    assert "QPushButton#apply_qasm_button:disabled" in qapp.styleSheet()
 
     panel.editor.setPlainText('OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\nsdg q[0];\n')
     assert "unsupported or invalid" in panel.status.text()

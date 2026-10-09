@@ -19,7 +19,7 @@ exact, noiseless statevector simulation with Qiskit Aer.
 | [`docs/quick-start.md`](docs/quick-start.md) | User walkthrough (Bell state) |
 
 - Read the relevant requirements before changing product behavior.
-- Lifecycle rules **LC-1 to LC-17** (requirements §6.5) govern application
+- Lifecycle rules **LC-1 to LC-18** (requirements §6.5) govern application
   state. If another section restates them differently, §6.5 wins.
 - Never edit `docs/requirements.md` to make the implementation look compliant.
   If a requirement looks wrong or ambiguous, stop and report it.
@@ -207,8 +207,10 @@ an optional saved baseline. A session with no baseline is always `Dirty`.
 - **Import OpenQASM (success):** replaces the session with a **new unsaved
   session**: no file path, no baseline, Save=`Dirty`, Simulation=`None`, history
   cleared. A `.qasm` file never becomes the session file.
+- **Load Example (success):** replaces the circuit with an unsaved session,
+  clears simulation and history, and sets Save=`Dirty` (LC-18).
 - **Failed Load/Open or Import:** the complete prior state is unchanged.
-- **Dirty New, Load/Open, Import, or Exit** offers exactly `Save`,
+- **Dirty New, Load/Open, Import, Load Example, or Exit** offers exactly `Save`,
   `Don't Save`, `Cancel`. `Save` failing aborts the operation. `Cancel` changes
   nothing. If the operation then fails after `Don't Save`, nothing is
   discarded.
@@ -236,6 +238,13 @@ simulation API itself also validates and refuses invalid circuits.
 - The API is callable without the GUI and returns the full statevector,
   probabilities of all basis states, and one reduced Bloch vector per qubit.
 - Run only when the user activates Run. Never re-run automatically.
+- Step Run also simulates only on user activation. It retains an initial
+  snapshot and one snapshot after each occupied column, selects the initial
+  state, and enables Previous/Next navigation. Run selects the final snapshot.
+- Browsing retained snapshots does not invoke the simulator and does not change
+  Save status. A successful Run or Step Run replaces the retained result and
+  trace; failed simulation preserves the previous result, trace, selected step,
+  navigation mode, and Simulation status.
 - Execute in increasing column order. Strip Measurement before simulating; it
   does not collapse the state.
 - Run is synchronous on the GUI thread for this release.
@@ -328,7 +337,7 @@ QT_QPA_PLATFORM=offscreen uv run pytest qsim-gui/tests
 ## Testing
 
 - Prefer non-GUI tests for domain, validation, session, simulation, QCS, and
-  QASM. The session state-transition tests (LC-1 to LC-17) must run without
+  QASM. The session state-transition tests (LC-1 to LC-18) must run without
   constructing Qt objects.
 - Reference cases (see requirements §17): startup state; empty 1-qubit circuit;
   X; Y; H; H then H; Bell state (H on the control, then CNOT); Z; S and T;
@@ -338,7 +347,8 @@ QT_QPA_PLATFORM=offscreen uv run pytest qsim-gui/tests
   undo/redo and baseline equality; save/load round trip; QCS strictness and
   canonical order; QASM ordering, argument order, limits, and invalid operands;
   Import marks the session `Dirty`; failed Run keeps status; stale/current
-  simulation state.
+  simulation state; Step Run trace snapshots and navigation; Load Example
+  lifecycle behavior (LC-18).
 - Test failure paths as carefully as success paths.
 - Do not claim tests passed unless you ran them.
 

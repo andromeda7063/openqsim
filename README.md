@@ -19,6 +19,7 @@ required.
   copy/paste, and keyboard editing
 - Change target command for CNOT and Toffoli
 - Undo and redo for circuit mutations
+- Step Run with browsable initial and after-column simulation snapshots
 - Structural circuit validation
 - Exact noiseless statevector simulation using Qiskit Aer
 - Per-qubit reduced-state Bloch-sphere visualisation
@@ -26,9 +27,15 @@ required.
 - PNG export of the circuit, Bloch-sphere view, and histogram view
 - Local `.qcs` JSON session files
 - OpenQASM 2.0 import and export for the explicitly supported subset
+- Editable OpenQASM panel with syntax and supported-subset feedback
+- Built-in editable circuit examples and Dark / Dark Purple themes
 - Non-GUI simulation API
 - Local user documentation and gate tooltips
 - Offline operation
+
+The canvas reveals columns as needed up to the 50-column editor limit. During
+dragging or marquee selection, hold the pointer near a viewport edge to scroll
+or reveal more canvas content.
 
 ## Requirements
 
@@ -217,6 +224,12 @@ visible but becomes stale. A successful Run replaces the retained result and
 makes it current. A failed Run leaves the previous result and its status
 unchanged.
 
+**Step Run** performs the same synchronous simulation, selects the initial
+snapshot, and enables Previous / Next navigation through the initial state and
+the state after each occupied column. Browsing stored snapshots does not invoke
+the simulator again. Snapshots contain probabilities and reduced Bloch vectors;
+the full statevector remains available on the final `SimulationResult`.
+
 ## Session Files
 
 The application always edits a `.qcs` session. `.qcs` files are JSON and
@@ -249,6 +262,10 @@ changes.
 
 The exact schema is documented in
 [`docs/qcs-format.md`](docs/qcs-format.md).
+
+The headless `EditorSession` owns the current circuit, file path, saved
+baseline, undo/redo history, result, trace, selected snapshot, and statuses.
+`libqsim/README.md` documents its public API and snapshot contract.
 
 ## OpenQASM 2.0
 

@@ -14,6 +14,12 @@ an icon to read its tooltip. The circuit uses conventional quantum gate
 symbols. The OpenQASM 2.0 editor is beside the canvas and simulation results
 appear below the workspace.
 
+The canvas shows enough columns for the current circuit and available space,
+up to the 50-column limit. To reach further columns while dragging a gate or
+making a marquee selection, hold the pointer within 24 pixels of a viewport
+edge for about 150 ms. The canvas then scrolls or reveals columns as you keep
+holding there; move away from the edge or release to stop.
+
 A new application starts with:
 
 - 2 qubits;
