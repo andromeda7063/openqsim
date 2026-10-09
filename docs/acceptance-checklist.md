@@ -14,7 +14,7 @@ automated test runners.
 - [ ] **Platform**: Running natively on CachyOS (Arch-based Linux) under Hyprland (native Wayland compositor).
 - [ ] **Display Resolution**: Primary display is set to 1920x1080.
 - [ ] **Environment**: Pinned dependencies synced via `uv sync`.
-- [ ] **Launch**: Run `uv run python -m qsim_gui` from the repo root.
+- [ ] **Launch**: Run `uv run python -m qsim_gui.app` from the repo root.
 - [ ] **Startup State Check**:
   - Main window appears cleanly without graphical glitching.
   - Compact symbolic gate palette on the left; circuit canvas in the center; OpenQASM editor on the right; simulation results below the workspace with Bloch views and histogram side by side.
@@ -39,7 +39,7 @@ automated test runners.
 - [ ] Confirm the vector stays attached to its Bloch coordinates; pure vectors remain on the sphere surface and mixed reduced-state vectors stay inside. Numeric coordinates stay unchanged while dragging.
 - [ ] Confirm dragging changes neither the circuit nor Save/Simulation status, selected step, or Undo/Redo availability.
 - [ ] Move to another simulation snapshot. Confirm the vector and coordinates update while each sphere retains its angle.
-- [ ] Click **Reset View** on one sphere. Confirm it returns to the default angle and the other sphere does not move.
+- [ ] Click **Reset View**. Confirm all spheres return to their default angles.
 - [ ] Export a Bloch PNG after rotating spheres and selecting a non-final snapshot. Confirm the PNG shows that snapshot at the displayed angles, with legible axes, labels, vectors, and coordinates.
 
 ## Appearance Preferences (FR-7.9 to FR-7.10)
@@ -74,17 +74,17 @@ automated test runners.
   - Place `CNOT` at wire 0, column 1.
   - Status bar updates to `Save: Dirty`.
 - [ ] **Simulation Run**:
-  - Click the **Run** button (or press `Ctrl+R`).
+  - Click the **Run** button. Confirm there is no Run keyboard shortcut.
   - Simulation executes synchronously and completes immediately.
   - Status bar updates to `Simulation: Current` while `Save: Dirty` remains.
 - [ ] **Results Visualization**:
-  - Run selects `Initial state`; use Next twice to reach the state after the CNOT column before checking the final Bell-state visualizations.
+  - Run selects the final state. Confirm the final Bell-state visualizations directly.
   - **Bloch Spheres**: Qubit 0 and Qubit 1 Bloch spheres display vectors at the origin `(0, 0, 0)` indicating maximal entanglement.
   - **Histogram**: Displays 4 basis state bars (`|00>`, `|01>`, `|10>`, `|11>`); states `|00>` and `|11>` show probability 0.500 (50%); states `|01>` and `|10>` show 0.000.
 - [ ] **Step-through Simulation**:
-  - After Run, the results select `Initial state`; Previous is disabled.
+  - Activate **Step Run**. The results select `Initial state`; Previous is disabled.
   - Select Next and confirm the label identifies the occupied column and both visualizations show that snapshot.
-  - Select Previous to return to the initial snapshot; browsing does not change Save or Simulation status.
+  - Select Previous to return to the initial snapshot; browsing does not change Save or Simulation status. Activate Run and confirm it selects the final state again.
   - After editing, confirm the stale warning remains while the old snapshots remain browseable.
   - Export Bloch and histogram PNGs at a non-final step and confirm each image shows that selected snapshot.
 - [ ] **Stale Simulation Indicator**:
@@ -92,7 +92,7 @@ automated test runners.
   - Verify an orange/yellow **Stale** warning banner immediately appears across the results panel.
   - Status bar updates to `Simulation: Stale`.
   - Undo (`Ctrl+Z`): `X` is removed; simulation status remains `Stale` (historical results are never restored as current).
-  - Re-run (`Ctrl+R`): status returns to `Simulation: Current` and stale banner disappears.
+  - Click **Run** again: status returns to `Simulation: Current` and stale banner disappears.
 
 ---
 
@@ -137,7 +137,7 @@ automated test runners.
   - Select **File -> Export Image -> Circuit (PNG)...**.
   - Save as `circuit.png`.
   - Open `circuit.png` in an image viewer.
-  - Verify the image renders the **full 50 columns**, not just the visible viewport width. Wires, grid lines, and gates are sharp and clearly legible.
+  - Verify the image renders the circuit's revealed canvas extent, including all placed gates, rather than requiring all 50 possible columns. Wires, grid lines, and gates are sharp and clearly legible.
 - [ ] **Export Bloch Spheres Image**:
   - Run the circuit so results are populated.
   - Select **File -> Export Image -> Bloch Spheres (PNG)...**.
