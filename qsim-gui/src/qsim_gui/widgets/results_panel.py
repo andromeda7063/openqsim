@@ -142,7 +142,7 @@ class ResultsPanel(QWidget):
 
         hist_exp = QLabel(
             "Histogram shows full computational-basis state distribution (highest qubit on left). "
-            "Probabilities are normalized to sum to 1.0. Hover over bars for exact values.",
+            "Probabilities are normalized to sum to 1.0. Hover over bars for exact values; scroll horizontally to inspect all states.",
             histogram_section,
         )
         hist_exp.setObjectName("explanation_label")
@@ -152,7 +152,12 @@ class ResultsPanel(QWidget):
 
         # Histogram view
         self._histogram_view = HistogramView(histogram_section)
-        histogram_layout.addWidget(self._histogram_view, 1)
+        histogram_scroll = QScrollArea(histogram_section)
+        histogram_scroll.setWidget(self._histogram_view)
+        histogram_scroll.setWidgetResizable(True)
+        histogram_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        histogram_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        histogram_layout.addWidget(histogram_scroll, 1)
         content_layout.addWidget(histogram_section, 1)
 
         layout.addWidget(self._content_widget)

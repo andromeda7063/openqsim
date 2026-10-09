@@ -43,7 +43,7 @@ def compute_histogram_layout(
     plot_height = max(1.0, height - margin_top - margin_bottom)
 
     step = plot_width / num_states
-    bar_width = max(1.0, step * 0.8)
+    bar_width = step * 0.8
     gap = step * 0.2
 
     show_label = bar_width >= min_label_width
@@ -98,23 +98,33 @@ class HistogramView(QWidget):
     def _recompute_layout(self) -> None:
         if self._result is None or len(self._result.probabilities) == 0:
             self._bars = []
+            self.setMinimumWidth(320)
             return
         probs = [float(p) for p in self._result.probabilities]
+        self.setMinimumWidth(max(320, len(probs) + 60))
         self._bars = compute_histogram_layout(probs, width=self.width(), height=self.height())
 
+    def _bar_at_x(self, x: float) -> BarLayout | None:
+        """Return the unique state slot under a plot x coordinate."""
+        if not self._bars:
+            return None
+        left = 40.0
+        right = self.width() - 20.0
+        if x < left or x >= right:
+            return None
+        index = int((x - left) * len(self._bars) / (right - left))
+        return self._bars[min(index, len(self._bars) - 1)]
+
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        pos = event.pos()
-        for bar in self._bars:
-            rect = QRectF(bar.x, bar.y, bar.width, bar.height)
-            # Expand hover hit area to include entire column strip
-            col_rect = QRectF(bar.x, 20.0, bar.width, self.height() - 55.0)
-            if rect.contains(pos) or col_rect.contains(pos):
-                QToolTip.showText(
-                    event.globalPosition().toPoint(),
-                    f"|{bar.label}⟩: {bar.probability:.4f}",
-                    self,
-                )
-                return
+        pos = event.position().toPoint()
+        bar = self._bar_at_x(pos.x())
+        if bar is not None and 20 <= pos.y() < self.height() - 35:
+            QToolTip.showText(
+                event.globalPosition().toPoint(),
+                f"|{bar.label}⟩: {bar.probability:.4f}",
+                self,
+            )
+            return
         QToolTip.hideText()
         super().mouseMoveEvent(event)
 

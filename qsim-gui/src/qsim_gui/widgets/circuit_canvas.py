@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from weakref import ref
 
 from libqsim.application.operations import OperationResult, delete_gates, place_gate
 from libqsim.application.selection import gate_at
@@ -56,6 +57,49 @@ class PreviewFeedback:
     reason: str = ""
 
 
+class _ViewportOverlay(QWidget):
+    """Sticky wire labels and move feedback drawn over a scrolled canvas."""
+
+    def __init__(self, canvas: CircuitCanvas, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._canvas = ref(canvas)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+
+    def paintEvent(self, event) -> None:  # type: ignore[no-untyped-def]
+        canvas = self._canvas()
+        if canvas is None:
+            return
+        area = canvas._scroll_area
+        if area is None:
+            return
+        painter = QPainter(self)
+        palette = canvas.palette()
+        margins = canvas._geo.margins
+        painter.fillRect(0, 0, margins.left, self.height(), palette.color(QPalette.ColorRole.Base))
+        painter.setFont(canvas.font())
+        painter.setPen(palette.color(QPalette.ColorRole.WindowText))
+        vertical_offset = area.verticalScrollBar().value()
+        for q in range(canvas._adapter.circuit.num_qubits):
+            cy = canvas._geo.cell_center(q, 0)[1] - vertical_offset
+            painter.drawText(
+                QRectF(0, cy - 12, margins.left - 12, 24),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                f"q{q}",
+            )
+
+        feedback = canvas.preview_feedback
+        if feedback is not None and feedback.status == "rejected":
+            rect = QRectF(margins.left, 0, max(0, self.width() - margins.left), margins.top)
+            painter.fillRect(rect, palette.color(QPalette.ColorRole.Base))
+            painter.setPen(palette.color(QPalette.ColorRole.BrightText))
+            painter.drawText(
+                rect.adjusted(4, 0, -4, -3),
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                feedback.reason,
+            )
+
+
 class CircuitCanvas(QWidget):
     """Widget rendering quantum circuit with QPainter and supporting gate drops."""
 
@@ -85,6 +129,7 @@ class CircuitCanvas(QWidget):
         self._marquee_pixel_current: QPoint | None = None
         self._scroll_area: QScrollArea | None = None
         self._viewport: QWidget | None = None
+        self._viewport_overlay: _ViewportOverlay | None = None
         self._revealed_columns = 50
         self._temporary_column = -1
         self._palette_gate: GateType | None = None
@@ -223,6 +268,12 @@ class CircuitCanvas(QWidget):
                 self._scroll_area = area
                 self._viewport = area.viewport()
                 self._viewport.installEventFilter(self)
+                self._viewport_overlay = _ViewportOverlay(self, self._viewport)
+                self._viewport_overlay.setGeometry(self._viewport.rect())
+                self._viewport_overlay.show()
+                self._viewport_overlay.raise_()
+                area.horizontalScrollBar().valueChanged.connect(self._viewport_overlay.update)
+                area.verticalScrollBar().valueChanged.connect(self._viewport_overlay.update)
             self._update_dimensions()
 
     def eventFilter(self, watched, event) -> bool:  # type: ignore[no-untyped-def]
@@ -232,6 +283,9 @@ class CircuitCanvas(QWidget):
             and event.type() == QEvent.Type.Resize
         ):
             self._update_dimensions()
+            if self._viewport_overlay is not None:
+                self._viewport_overlay.setGeometry(self._viewport.rect())
+                self._viewport_overlay.update()
         return super().eventFilter(watched, event)
 
     def _update_dimensions(self) -> None:
@@ -792,6 +846,8 @@ class CircuitCanvas(QWidget):
             if dy:
                 y = origin.y() + (viewport.height() - 3 if dy > 0 else 3)
                 painter.drawLine(origin.x() + 2, y, origin.x() + 12, y)
+        if self._viewport_overlay is not None:
+            self._viewport_overlay.update()
 
     def _draw_gate(
         self,

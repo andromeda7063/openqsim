@@ -7,6 +7,7 @@ from libqsim.application.operations import delete_gates, place_gate, resize
 from libqsim.application.session import EditorSession
 from libqsim.domain.models import Circuit, GatePlacement, GateType
 from libqsim.persistence.qcs import write
+from PySide6.QtCore import QPoint, QRect
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QApplication, QScrollArea
 from qsim_gui.state import SessionAdapter
@@ -81,6 +82,53 @@ def test_vertical_scrollbar_only_when_needed(qapp: QApplication) -> None:
     adapter.apply(resize(session.circuit, 10))
     qapp.processEvents()
     assert area.verticalScrollBar().maximum() > 0
+
+
+@pytest.mark.req("FR-1.51", "NFR-2.7")
+def test_wire_labels_and_rejection_feedback_stay_in_scrolled_viewport(
+    qapp: QApplication,
+) -> None:
+    from qsim_gui.widgets.circuit_canvas import PreviewFeedback
+
+    session = EditorSession()
+    adapter = SessionAdapter(session)
+    adapter.apply(resize(session.circuit, 10))
+    adapter.apply(place_gate(session.circuit, GateType.X, 0, 49))
+    canvas = CircuitCanvas(adapter)
+    area = QScrollArea()
+    area.setWidget(canvas)
+    area.setFixedSize(300, 220)
+    area.show()
+    qapp.processEvents()
+    area.horizontalScrollBar().setValue(area.horizontalScrollBar().maximum())
+    area.verticalScrollBar().setValue(area.verticalScrollBar().maximum())
+    qapp.processEvents()
+
+    origin = canvas.mapFromGlobal(area.viewport().mapToGlobal(QPoint(0, 0)))
+    image = canvas.grab().toImage()
+    base = canvas.palette().color(QPalette.ColorRole.Base)
+    label_rect = QRect(origin.x(), origin.y(), canvas.grid_geometry.margins.left - 4, 24)
+    assert any(
+        image.pixelColor(x, y) != base
+        for x in range(label_rect.left(), label_rect.right())
+        for y in range(label_rect.top(), label_rect.bottom())
+    )
+
+    canvas._drag_feedback = PreviewFeedback("rejected", "Move rejected")
+    canvas.update()
+    qapp.processEvents()
+    image = canvas.grab().toImage()
+    feedback_rect = QRect(
+        origin.x() + canvas.grid_geometry.margins.left,
+        origin.y(),
+        area.viewport().width() - canvas.grid_geometry.margins.left,
+        canvas.grid_geometry.margins.top,
+    )
+    assert any(
+        image.pixelColor(x, y) != base
+        for x in range(feedback_rect.left(), feedback_rect.right())
+        for y in range(feedback_rect.top(), feedback_rect.bottom())
+    )
 
 
 @pytest.mark.req("FR-1.51", "LC-9", "LC-10")
