@@ -314,6 +314,8 @@ class EditorSession:
             text = p.read_text(encoding="utf-8")
         except FileNotFoundError:
             return IoOutcome(ok=False, message=f"File not found: '{p.name}'")
+        except UnicodeDecodeError:
+            return IoOutcome(ok=False, message=f"Invalid UTF-8 in OpenQASM file '{p.name}'")
         except OSError as exc:
             msg = exc.strerror if exc.strerror else str(exc)
             return IoOutcome(ok=False, message=f"Failed to read file '{p.name}': {msg}")

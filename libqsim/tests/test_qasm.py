@@ -68,6 +68,28 @@ def test_measurement_export_and_import() -> None:
     assert len(imported.placements) == 2
 
 
+@pytest.mark.req("FR-6.1", "FR-6.2", "FR-6.14")
+def test_import_accepts_whitespace_and_rejects_uppercase_gate_names() -> None:
+    source = (
+        'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q [ 2 ];\nh q [ 0 ];\ncx q [ 0 ] , q [ 1 ];\n'
+    )
+    circuit = import_text(source)
+    assert [(p.gate_type, p.targets, p.controls) for p in circuit.placements] == [
+        (GateType.H, (0,), ()),
+        (GateType.CNOT, (1,), (0,)),
+    ]
+
+    with pytest.raises(QasmError, match="Unsupported gate 'H'"):
+        import_text(source.replace("h q", "H q"))
+
+
+@pytest.mark.req("FR-6.16", "NFR-3.1")
+def test_import_rejects_oversized_integer_as_qasm_error() -> None:
+    source = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[' + ("9" * 5000) + "];\n"
+    with pytest.raises(QasmError, match="Integer value is too large"):
+        import_text(source)
+
+
 @pytest.mark.req("FR-6.4", "FR-6.5")
 def test_import_export_import_roundtrip_preserves_semantics() -> None:
     c1 = Circuit(

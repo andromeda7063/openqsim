@@ -48,6 +48,8 @@ def loads(text: str) -> Circuit:
         data = json.loads(text)
     except (json.JSONDecodeError, RecursionError, UnicodeDecodeError) as exc:
         raise QcsError(f"Invalid JSON in QCS data: {exc}") from exc
+    except ValueError:
+        raise QcsError("Invalid JSON in QCS data: integer value is too large") from None
 
     if not isinstance(data, dict):
         raise QcsError("Root value of QCS file must be a JSON object")
@@ -184,6 +186,8 @@ def read(path: Path | str) -> Circuit:
         text = p.read_text(encoding="utf-8")
     except FileNotFoundError as exc:
         raise QcsError(f"File not found: '{p.name}'") from exc
+    except UnicodeDecodeError as exc:
+        raise QcsError(f"Invalid UTF-8 in QCS file '{p.name}'") from exc
     except OSError as exc:
         msg = exc.strerror if exc.strerror else str(exc)
         raise QcsError(f"Failed to read file '{p.name}': {msg}") from exc

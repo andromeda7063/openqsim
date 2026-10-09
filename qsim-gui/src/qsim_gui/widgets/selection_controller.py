@@ -38,6 +38,9 @@ class SelectionController:
         self._drag_start_pixel: tuple[int, int] | None = None
         self._drag_initiated: bool = False
         self._dragging_move: bool = False
+        self._drag_ctrl: bool = False
+        self._drag_hit: GatePlacement | None = None
+        self._drag_hit_selected: bool = False
 
         self._subscribers: list[Callable[[], None]] = []
 
@@ -211,8 +214,11 @@ class SelectionController:
         self._last_clicked_cell = cell
         hit = gate_at(circuit, cell[0], cell[1])
         if hit is not None:
-            if hit not in self._selection:
+            self._drag_hit = hit
+            self._drag_hit_selected = hit in self._selection
+            if hit not in self._selection and not ctrl:
                 self.press_gate(hit, cell, ctrl=ctrl)
+            self._drag_ctrl = ctrl
             self.start_drag_move(cell, pixel_pos)
         else:
             self.press_empty(cell, ctrl=ctrl)
@@ -232,6 +238,9 @@ class SelectionController:
         self._drag_start_cell = None
         self._drag_current_cell = None
         self._drag_start_pixel = None
+        self._drag_ctrl = False
+        self._drag_hit = None
+        self._drag_hit_selected = False
         self._notify()
 
     def update_drag_move(
@@ -262,6 +271,9 @@ class SelectionController:
             return "none"
 
         was_dragging = self._dragging_move
+        was_ctrl = self._drag_ctrl
+        drag_hit = self._drag_hit
+        hit_was_selected = self._drag_hit_selected
         start_cell = self._drag_start_cell
         cur_cell = cell if cell is not None else self._drag_current_cell
         delta = (0, 0)
@@ -273,14 +285,21 @@ class SelectionController:
         self._drag_start_cell = None
         self._drag_current_cell = None
         self._drag_start_pixel = None
+        self._drag_ctrl = False
+        self._drag_hit = None
+        self._drag_hit_selected = False
         self._notify()
 
         if not was_dragging or delta == (0, 0):
             if start_cell is not None:
                 hit = gate_at(circuit, start_cell[0], start_cell[1])
-                if hit is not None and len(self._selection) > 1:
+                if hit is not None and was_ctrl:
+                    self.press_gate(hit, start_cell, ctrl=True)
+                elif hit is not None and len(self._selection) > 1:
                     self.press_gate(hit, start_cell, ctrl=False)
             return "click"
+        if was_ctrl and drag_hit is not None and not hit_was_selected:
+            self.set_selection((*self._selection, drag_hit))
         return "move"
 
     def move_selection(self, circuit: Circuit, d_qubit: int, d_column: int) -> OperationResult:

@@ -13,6 +13,13 @@ class QasmError(Exception):
     """Raised when OpenQASM 2.0 syntax, subset, or semantic validation fails."""
 
 
+def _parse_integer(value: str, line_num: int) -> int:
+    try:
+        return int(value)
+    except ValueError:
+        raise QasmError(f"Line {line_num}: Integer value is too large") from None
+
+
 def _tokenize_statements(text: str) -> list[tuple[str, int]]:
     """Split text into (statement, line_number) tuples, stripping // comments."""
     statements: list[tuple[str, int]] = []
@@ -123,12 +130,14 @@ def import_text(text: str) -> Circuit:
             raise QasmError(f"Line {line_num}: 'reset' is not supported")
         if lower_cmd == "opaque":
             raise QasmError(f"Line {line_num}: 'opaque' is not supported")
+        if command != lower_cmd and lower_cmd in (*single_qubit_gates, "cx", "ccx", "measure"):
+            raise QasmError(f"Line {line_num}: Unsupported gate '{command}'")
 
         # Registers
         if command == "qreg":
             if num_qubits is not None:
                 raise QasmError(f"Line {line_num}: Second qreg declaration is not supported")
-            m = re.fullmatch(r"([a-zA-Z0-9_]+)\[(\d+)\]", arg_str)
+            m = re.fullmatch(r"([a-zA-Z0-9_]+)\s*\[\s*(\d+)\s*\]", arg_str)
             if not m:
                 raise QasmError(f"Line {line_num}: Invalid qreg syntax '{content}'")
             name, size_str = m.group(1), m.group(2)
@@ -136,7 +145,7 @@ def import_text(text: str) -> Circuit:
                 raise QasmError(
                     f"Line {line_num}: Quantum register must be named 'q', got '{name}'"
                 )
-            size = int(size_str)
+            size = _parse_integer(size_str, line_num)
             if size < 1 or size > 10:
                 raise QasmError(
                     f"Line {line_num}: Quantum register (qreg) must have 1 to 10 qubits, got {size}"
@@ -147,11 +156,11 @@ def import_text(text: str) -> Circuit:
         if command == "creg":
             if creg_name is not None:
                 raise QasmError(f"Line {line_num}: Second creg declaration is not supported")
-            m = re.fullmatch(r"([a-zA-Z0-9_]+)\[(\d+)\]", arg_str)
+            m = re.fullmatch(r"([a-zA-Z0-9_]+)\s*\[\s*(\d+)\s*\]", arg_str)
             if not m:
                 raise QasmError(f"Line {line_num}: Invalid creg syntax '{content}'")
             creg_name = m.group(1)
-            creg_size = int(m.group(2))
+            creg_size = _parse_integer(m.group(2), line_num)
             creg_line = line_num
             continue
 
@@ -165,12 +174,12 @@ def import_text(text: str) -> Circuit:
                 f"Line {line_num}: Whole-register operands are not supported: '{content}'"
             )
 
-        if lower_cmd in single_qubit_gates:
-            gt = single_qubit_gates[lower_cmd]
-            m = re.fullmatch(r"q\[(\d+)\]", arg_str)
+        if command in single_qubit_gates:
+            gt = single_qubit_gates[command]
+            m = re.fullmatch(r"q\s*\[\s*(\d+)\s*\]", arg_str)
             if not m:
                 raise QasmError(f"Line {line_num}: Invalid operand for '{command}': '{arg_str}'")
-            q_idx = int(m.group(1))
+            q_idx = _parse_integer(m.group(1), line_num)
             if q_idx >= num_qubits:
                 raise QasmError(
                     f"Line {line_num}: Out-of-range qubit index q[{q_idx}] "
@@ -184,18 +193,18 @@ def import_text(text: str) -> Circuit:
             placements.append(GatePlacement(gt, [q_idx], [], op_index))
             op_index += 1
 
-        elif lower_cmd == "cx":
+        elif command == "cx":
             args = [a.strip() for a in arg_str.split(",")]
             if len(args) != 2:
                 raise QasmError(
                     f"Line {line_num}: 'cx' requires exactly 2 operands, got {len(args)}"
                 )
-            m1 = re.fullmatch(r"q\[(\d+)\]", args[0])
-            m2 = re.fullmatch(r"q\[(\d+)\]", args[1])
+            m1 = re.fullmatch(r"q\s*\[\s*(\d+)\s*\]", args[0])
+            m2 = re.fullmatch(r"q\s*\[\s*(\d+)\s*\]", args[1])
             if not m1 or not m2:
                 raise QasmError(f"Line {line_num}: Invalid operand in 'cx': '{arg_str}'")
-            c_idx = int(m1.group(1))
-            t_idx = int(m2.group(1))
+            c_idx = _parse_integer(m1.group(1), line_num)
+            t_idx = _parse_integer(m2.group(1), line_num)
             if c_idx >= num_qubits or t_idx >= num_qubits:
                 raise QasmError(f"Line {line_num}: Out-of-range qubit index in 'cx'")
             if c_idx == t_idx:
@@ -210,20 +219,20 @@ def import_text(text: str) -> Circuit:
             placements.append(GatePlacement(GateType.CNOT, [t_idx], [c_idx], op_index))
             op_index += 1
 
-        elif lower_cmd == "ccx":
+        elif command == "ccx":
             args = [a.strip() for a in arg_str.split(",")]
             if len(args) != 3:
                 raise QasmError(
                     f"Line {line_num}: 'ccx' requires exactly 3 operands, got {len(args)}"
                 )
-            m1 = re.fullmatch(r"q\[(\d+)\]", args[0])
-            m2 = re.fullmatch(r"q\[(\d+)\]", args[1])
-            m3 = re.fullmatch(r"q\[(\d+)\]", args[2])
+            m1 = re.fullmatch(r"q\s*\[\s*(\d+)\s*\]", args[0])
+            m2 = re.fullmatch(r"q\s*\[\s*(\d+)\s*\]", args[1])
+            m3 = re.fullmatch(r"q\s*\[\s*(\d+)\s*\]", args[2])
             if not m1 or not m2 or not m3:
                 raise QasmError(f"Line {line_num}: Invalid operand in 'ccx': '{arg_str}'")
-            c1_idx = int(m1.group(1))
-            c2_idx = int(m2.group(1))
-            t_idx = int(m3.group(1))
+            c1_idx = _parse_integer(m1.group(1), line_num)
+            c2_idx = _parse_integer(m2.group(1), line_num)
+            t_idx = _parse_integer(m3.group(1), line_num)
             if c1_idx >= num_qubits or c2_idx >= num_qubits or t_idx >= num_qubits:
                 raise QasmError(f"Line {line_num}: Out-of-range qubit index in 'ccx'")
             if len({c1_idx, c2_idx, t_idx}) != 3:
@@ -240,14 +249,17 @@ def import_text(text: str) -> Circuit:
             placements.append(GatePlacement(GateType.Toffoli, [t_idx], ctrls, op_index))
             op_index += 1
 
-        elif lower_cmd == "measure":
+        elif command == "measure":
             # Syntax: measure q[i] -> c[j];
-            m = re.fullmatch(r"q\[(\d+)\]\s*->\s*([a-zA-Z0-9_]+)\[(\d+)\]", arg_str)
+            m = re.fullmatch(
+                r"q\s*\[\s*(\d+)\s*\]\s*->\s*([a-zA-Z0-9_]+)\s*\[\s*(\d+)\s*\]",
+                arg_str,
+            )
             if not m:
                 raise QasmError(f"Line {line_num}: Invalid measure syntax '{content}'")
-            q_idx = int(m.group(1))
+            q_idx = _parse_integer(m.group(1), line_num)
             target_creg = m.group(2)
-            c_idx = int(m.group(3))
+            c_idx = _parse_integer(m.group(3), line_num)
 
             if creg_name is None:
                 raise QasmError(

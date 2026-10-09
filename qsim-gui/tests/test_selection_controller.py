@@ -331,6 +331,54 @@ def test_canvas_mouse_click_and_focus(qapp: QApplication) -> None:
     assert canvas.hasFocus() is True
 
 
+@pytest.mark.req("FR-1.21", "FR-1.23", "NFR-2.6")
+def test_canvas_ctrl_click_toggles_whole_gates_on_real_event_path(qapp: QApplication) -> None:
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from qsim_gui.widgets.circuit_canvas import CircuitCanvas
+
+    session = EditorSession()
+    adapter = SessionAdapter(session)
+    adapter.apply(place_gate(session.circuit, GateType.H, qubit=0, column=0))
+    adapter.apply(place_gate(session.circuit, GateType.X, qubit=1, column=1))
+    adapter.apply(place_gate(session.circuit, GateType.CNOT, qubit=0, column=2))
+    canvas = CircuitCanvas(adapter=adapter)
+
+    def click(qubit: int, column: int, *, ctrl: bool = False) -> None:
+        x, y = canvas.grid_geometry.cell_center(qubit, column)
+        modifiers = Qt.KeyboardModifier.ControlModifier if ctrl else Qt.KeyboardModifier.NoModifier
+        press = QMouseEvent(
+            QMouseEvent.Type.MouseButtonPress,
+            QPointF(x, y),
+            QPointF(x, y),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            modifiers,
+        )
+        release = QMouseEvent(
+            QMouseEvent.Type.MouseButtonRelease,
+            QPointF(x, y),
+            QPointF(x, y),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.NoButton,
+            modifiers,
+        )
+        canvas.mousePressEvent(press)
+        canvas.mouseReleaseEvent(release)
+
+    h_gate, x_gate, cnot = adapter.circuit.placements
+    click(0, 0)
+    click(1, 1, ctrl=True)
+    assert canvas.selection_controller.selection == frozenset({h_gate, x_gate})
+
+    click(1, 1, ctrl=True)
+    assert canvas.selection_controller.selection == frozenset({h_gate})
+
+    # Clicking either occupied wire toggles the complete logical CNOT object.
+    click(0, 2, ctrl=True)
+    assert canvas.selection_controller.selection == frozenset({h_gate, cnot})
+
+
 @pytest.mark.req("FR-1.20", "NFR-2.6")
 def test_canvas_marquee_drag(qapp: QApplication) -> None:
     from PySide6.QtCore import QPointF, Qt

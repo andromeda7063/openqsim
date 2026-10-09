@@ -50,6 +50,18 @@ def test_qasm_panel_reports_invalid_syntax_and_unsupported_subset(qapp: QApplica
     assert not panel.apply_button.isEnabled()
 
 
+@pytest.mark.req("FR-7.8", "FR-6.1", "FR-6.2", "FR-6.14")
+def test_qasm_panel_matches_importer_whitespace_and_case_rules(qapp: QApplication) -> None:
+    panel = QasmPanel(SessionAdapter(EditorSession()), lambda _source: True)
+    whitespace_program = 'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q [ 2 ];\nh q [ 0 ];\n'
+    panel.editor.setPlainText(whitespace_program)
+    assert panel.apply_button.isEnabled()
+
+    panel.editor.setPlainText(whitespace_program.replace("h q", "H q"))
+    assert not panel.apply_button.isEnabled()
+    assert "valid" not in panel.status.text().lower()
+
+
 @pytest.mark.req("FR-7.8")
 def test_qasm_panel_applies_valid_program_only_on_button_click(qapp: QApplication) -> None:
     applied: list[str] = []

@@ -106,6 +106,31 @@ def test_session_open_failure_preserves_state(tmp_path: Path) -> None:
     assert get_sim_status(session) == SimulationStatus.CURRENT
 
 
+@pytest.mark.req("LC-11", "NFR-3.1", "NFR-3.5")
+def test_session_open_invalid_utf8_preserves_complete_state(tmp_path: Path) -> None:
+    session = EditorSession()
+    session.apply(place_gate(session.circuit, GateType.H, 0, 0))
+    session.run()
+    path = tmp_path / "invalid.qcs"
+    path.write_bytes(b"{\xff}")
+
+    prior_circuit = session.circuit
+    prior_baseline = session.baseline
+    prior_path = session.file_path
+    prior_result = session.simulation_result
+    undo_before = session.can_undo
+    outcome = session.open(path)
+
+    assert not outcome.ok
+    assert "UTF-8" in outcome.message
+    assert session.circuit == prior_circuit
+    assert session.baseline == prior_baseline
+    assert session.file_path == prior_path
+    assert session.simulation_result is prior_result
+    assert session.simulation_status == SimulationStatus.CURRENT
+    assert session.can_undo == undo_before
+
+
 @pytest.mark.req("FR-5.10", "NFR-3.3")
 def test_session_save_failure_preserves_state(tmp_path: Path) -> None:
     session = EditorSession()
