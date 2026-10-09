@@ -31,7 +31,7 @@ def apply_theme(app: QApplication, theme: Theme) -> None:
     palette.setColor(QPalette.ColorRole.BrightText, QColor("#ff8585"))
     palette.setColor(QPalette.ColorRole.Highlight, QColor(accent))
     palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#101217"))
-    palette.setColor(QPalette.ColorRole.Mid, QColor("#414653"))
+    palette.setColor(QPalette.ColorRole.Mid, QColor("#596171"))
     palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#858b99"))
     app.setStyle("Fusion")
     app.setPalette(palette)
@@ -58,6 +58,9 @@ def apply_theme(app: QApplication, theme: Theme) -> None:
             background: {accent_hover}; border-color: {accent_hover};
         }}
         QPushButton:disabled {{ color: #858b99; background: #20232b; }}
+        QPushButton#apply_qasm_button:disabled {{
+            color: #a9afbd; background: #303541; border-color: #414653;
+        }}
         QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QComboBox {{
             background: #101217; border: 1px solid #3b414f; border-radius: 5px;
             padding: 5px;

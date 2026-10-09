@@ -57,6 +57,9 @@ def test_each_help_page_opens_and_contains_title(qapp: QApplication) -> None:
 
         text = win.browser.toPlainText()
         assert expected_text in text, f"Expected '{expected_text}' in page '{key}' text"
+        if key == "about":
+            assert "MIT License" in text
+            assert "Educational and prototyping desktop software" not in text
         win.close()
 
 

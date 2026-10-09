@@ -31,6 +31,7 @@ def qapp() -> Generator[QApplication]:
 def test_both_themes_use_dark_palette_and_distinct_accents(qapp: QApplication) -> None:
     apply_theme(qapp, Theme.DARK)
     assert qapp.palette().color(QPalette.ColorRole.Base).name() == "#101217"
+    assert qapp.palette().color(QPalette.ColorRole.Mid).name() == "#596171"
     assert "#58a6ff" in qapp.styleSheet()
 
     apply_theme(qapp, Theme.DARK_PURPLE)

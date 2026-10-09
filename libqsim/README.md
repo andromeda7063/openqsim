@@ -19,6 +19,10 @@ Core quantum simulation library and headless editor application layer for OpenQS
 - **Simulation**:
   - `simulate(circuit)`: Exact noiseless statevector simulation via Qiskit Aer.
   - `SimulationResult`: Holds statevector, probabilities, and reduced Bloch vectors.
+  - `simulate_trace(circuit)` / `simulate_with_trace(circuit)`: Produce an
+    initial-state snapshot and one display snapshot after each occupied column.
+    These functions are available from `libqsim.simulation`, not the top-level
+    `libqsim` namespace.
 
 - **Persistence (QCS)**:
   - `dumps(circuit)` / `loads(text)`: Canonical `.qcs` JSON serializer and strict parser.
@@ -27,6 +31,27 @@ Core quantum simulation library and headless editor application layer for OpenQS
 - **Interoperability (OpenQASM 2.0)**:
   - `import_text(text)`: Imports supported OpenQASM 2.0 subset into a Circuit.
   - `export_text(circuit)`: Exports a Circuit to canonical OpenQASM 2.0.
+
+## Session Trace Contract
+
+`EditorSession.run(step_mode=False)` validates and simulates synchronously. On
+success, `simulation_result` contains the final full result and
+`simulation_trace` contains an immutable tuple of `SimulationSnapshot` display
+records (`SimulationSnapshot` is defined in `libqsim.simulation.results`). Each
+snapshot has `num_qubits`, `column` (`None` for the initial state),
+`probabilities`, `bloch_vectors`, and `basis_labels`. The arrays are read-only.
+The trace contains one initial record followed by one record for each occupied
+circuit column; empty columns add no records.
+
+With `step_mode=True`, the session selects the initial record and sets
+`step_navigation_active`; otherwise it selects the final record. Read
+`selected_step` and `selected_snapshot`, then call `select_step(index)` to
+browse retained records. It returns `False` for an invalid or already-selected
+index and does not simulate. Browsing leaves Simulation status unchanged.
+Circuit edits and undo/redo mark retained results stale while preserving the
+trace and selected step. A successful Run replaces the trace; a failed run
+preserves all retained simulation state. Simulation results and traces are
+in-memory only and are never written to `.qcs` files.
 
 ## Quick Example
 
