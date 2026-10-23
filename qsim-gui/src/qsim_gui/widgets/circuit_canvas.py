@@ -163,6 +163,7 @@ class CircuitCanvas(QWidget):
         if gate not in (GateType.CNOT, GateType.Toffoli):
             return
         self._pending_gate = gate
+        self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.setFocus()
         self._show_placement_prompt()
@@ -171,7 +172,10 @@ class CircuitCanvas(QWidget):
         self._pending_gate = None
         self._pending_controls = []
         self._pending_column = None
+        self._drag_preview = None
+        self._drag_feedback = None
         self._drag_cells = []
+        self.setMouseTracking(False)
         self.unsetCursor()
         QToolTip.hideText()
         self.update()
@@ -186,10 +190,7 @@ class CircuitCanvas(QWidget):
             self,
         )
 
-    def _pick_gate_qubit(self, cell: tuple[int, int]) -> None:
-        gate = self._pending_gate
-        if gate is None:
-            return
+    def _placement_pick_error(self, cell: tuple[int, int]) -> str:
         qubit, column = cell
         reason = ""
         if self._pending_column is not None and column != self._pending_column:
@@ -198,6 +199,55 @@ class CircuitCanvas(QWidget):
             reason = "Controls and target must use different qubits."
         elif gate_at(self._adapter.circuit, qubit, column) is not None:
             reason = "This qubit already has a gate in this column."
+        return reason
+
+    def _update_click_preview(self, pt: QPoint) -> None:
+        gate = self._pending_gate
+        if gate is None:
+            return
+        controls = tuple(self._pending_controls)
+        column = self._pending_column
+        self._drag_cells = [(q, column) for q in controls] if column is not None else []
+        self._drag_preview = (
+            GatePlacement(gate, (), controls, column) if controls and column is not None else None
+        )
+        cell = self._geo.point_to_cell(
+            pt.x(), pt.y(), self._adapter.circuit.num_qubits, self._revealed_columns
+        )
+        reason = (
+            self._placement_pick_error(cell)
+            if cell is not None
+            else "Placement is outside the circuit grid."
+        )
+        self._drag_feedback = PreviewFeedback("rejected" if reason else "applied", reason)
+        if cell is not None:
+            self._drag_cells.append(cell)
+            if not reason:
+                qubit, column = cell
+                required = 1 if gate == GateType.CNOT else 2
+                if len(controls) < required:
+                    self._drag_preview = GatePlacement(gate, (), (*controls, qubit), column)
+                else:
+                    self._drag_preview = GatePlacement(gate, (qubit,), controls, column)
+                    self._drag_feedback = self._feedback(
+                        place_controlled_gate(self._adapter.circuit, gate, controls, qubit, column)
+                    )
+        self.update()
+
+    def leaveEvent(self, event: QEvent) -> None:
+        if self._pending_gate is not None:
+            self._drag_preview = None
+            self._drag_feedback = None
+            self._drag_cells = []
+            self.update()
+        super().leaveEvent(event)
+
+    def _pick_gate_qubit(self, cell: tuple[int, int]) -> None:
+        gate = self._pending_gate
+        if gate is None:
+            return
+        qubit, column = cell
+        reason = self._placement_pick_error(cell)
         if reason:
             if self._ui is not None:
                 self._ui.show_error("Placement Error", reason)
@@ -207,6 +257,8 @@ class CircuitCanvas(QWidget):
             self._pending_column = column
             self._pending_controls.append(qubit)
             self._drag_cells = [(q, column) for q in self._pending_controls]
+            self._drag_preview = GatePlacement(gate, (), self._pending_controls, column)
+            self._drag_feedback = None
             self._show_placement_prompt()
             self.update()
             return
@@ -560,6 +612,10 @@ class CircuitCanvas(QWidget):
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         pt = event.position().toPoint()
+        if self._pending_gate is not None:
+            self._update_click_preview(pt)
+            event.accept()
+            return
         self._update_mouse_gesture(pt)
         if self._controller.is_drag_initiated:
             self._track_edge(pt, "move")

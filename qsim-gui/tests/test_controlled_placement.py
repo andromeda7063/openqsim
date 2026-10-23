@@ -96,3 +96,63 @@ def test_failed_measurement_validation_keeps_pending_gate(qapp):
     assert session.undo()
     assert not session.can_undo
     canvas.close()
+
+
+@pytest.mark.parametrize(
+    "gate,controls,target", [(GateType.CNOT, (4,), 0), (GateType.Toffoli, (4, 0), 2)]
+)
+def test_click_placement_ghost_follows_pointer_without_mutating(qapp, gate, controls, target):
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    session = EditorSession()
+    session.apply(resize(session.circuit, 5))
+    adapter = SessionAdapter(session)
+    canvas = CircuitCanvas(adapter, ui=StubUserInterface())
+    canvas.show()
+    qapp.processEvents()
+    initial = (session.circuit, session.save_status, session.simulation_status)
+    canvas.begin_gate_placement(gate)
+
+    def hover(wire, column=1):
+        x, y = canvas.grid_geometry.cell_center(wire, column)
+        event = QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(x, y),
+            QPointF(x, y),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        qapp.sendEvent(canvas, event)
+
+    for index, wire in enumerate(controls):
+        before = canvas.grab().toImage()
+        hover(wire)
+        preview = canvas.drag_preview
+        assert preview is not None
+        assert preview.targets == ()
+        assert preview.controls == tuple(sorted((*controls[:index], wire)))
+        assert canvas.grab().toImage() != before
+        x, y = canvas.grid_geometry.cell_center(wire, 1)
+        QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=QPoint(x, y))
+
+    hover(target)
+    preview = canvas.drag_preview
+    assert preview is not None
+    assert preview.controls == tuple(sorted(controls))
+    assert preview.targets == (target,)
+    assert canvas.preview_feedback.status == "applied"
+    assert (session.circuit, session.save_status, session.simulation_status) == initial
+    qapp.sendEvent(canvas, QEvent(QEvent.Type.Leave))
+    assert canvas.drag_preview is None
+    assert canvas.preview_feedback is None
+    hover(target, 2)
+    assert canvas.preview_feedback.status == "rejected"
+    hover(target)
+    assert canvas.preview_feedback.status == "applied"
+    QTest.keyClick(canvas, Qt.Key.Key_Escape)
+    assert canvas.drag_preview is None
+    assert canvas.preview_feedback is None
+    assert (session.circuit, session.save_status, session.simulation_status) == initial
+    canvas.close()
