@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from weakref import ref
 
-from libqsim.application.operations import OperationResult, delete_gates, place_gate
+from libqsim.application.operations import (
+    OperationResult,
+    delete_gates,
+    place_controlled_gate,
+    place_gate,
+)
 from libqsim.application.selection import gate_at
 from libqsim.application.session import EditorSession
 from libqsim.domain.models import GatePlacement, GateType
@@ -15,6 +20,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
+    QCursor,
     QDragEnterEvent,
     QDragLeaveEvent,
     QDragMoveEvent,
@@ -27,7 +33,7 @@ from PySide6.QtGui import (
     QPalette,
     QPen,
 )
-from PySide6.QtWidgets import QMenu, QScrollArea, QWidget
+from PySide6.QtWidgets import QMenu, QScrollArea, QToolTip, QWidget
 from qsim_gui.dialogs import UserInterface
 from qsim_gui.state import SessionAdapter
 from qsim_gui.widgets.gate_palette import decode_gate_mime
@@ -132,6 +138,9 @@ class CircuitCanvas(QWidget):
         self._viewport_overlay: _ViewportOverlay | None = None
         self._revealed_columns = 50
         self._temporary_column = -1
+        self._pending_gate: GateType | None = None
+        self._pending_controls: list[int] = []
+        self._pending_column: int | None = None
         self._palette_gate: GateType | None = None
         self._edge_pointer: QPoint | None = None
         self._edge_direction = (0, 0)
@@ -147,6 +156,70 @@ class CircuitCanvas(QWidget):
 
         self._update_dimensions()
         self._adapter.changed.connect(self._on_session_changed)
+
+    def begin_gate_placement(self, gate: GateType) -> None:
+        """Select a palette tool; controlled gates collect controls before the target."""
+        self._cancel_gate_placement()
+        if gate not in (GateType.CNOT, GateType.Toffoli):
+            return
+        self._pending_gate = gate
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setFocus()
+        self._show_placement_prompt()
+
+    def _cancel_gate_placement(self) -> None:
+        self._pending_gate = None
+        self._pending_controls = []
+        self._pending_column = None
+        self._drag_cells = []
+        self.unsetCursor()
+        QToolTip.hideText()
+        self.update()
+
+    def _show_placement_prompt(self) -> None:
+        required = 1 if self._pending_gate == GateType.CNOT else 2
+        role = "target" if len(self._pending_controls) == required else "control"
+        column = "" if self._pending_column is None else f" in column {self._pending_column}"
+        QToolTip.showText(
+            QCursor.pos(),
+            f"Select {role}{column}. Esc cancels.",
+            self,
+        )
+
+    def _pick_gate_qubit(self, cell: tuple[int, int]) -> None:
+        gate = self._pending_gate
+        if gate is None:
+            return
+        qubit, column = cell
+        reason = ""
+        if self._pending_column is not None and column != self._pending_column:
+            reason = "Select a qubit in the same column as the first control."
+        elif qubit in self._pending_controls:
+            reason = "Controls and target must use different qubits."
+        elif gate_at(self._adapter.circuit, qubit, column) is not None:
+            reason = "This qubit already has a gate in this column."
+        if reason:
+            if self._ui is not None:
+                self._ui.show_error("Placement Error", reason)
+            return
+        required = 1 if gate == GateType.CNOT else 2
+        if len(self._pending_controls) < required:
+            self._pending_column = column
+            self._pending_controls.append(qubit)
+            self._drag_cells = [(q, column) for q in self._pending_controls]
+            self._show_placement_prompt()
+            self.update()
+            return
+        result = place_controlled_gate(
+            self._adapter.circuit, gate, self._pending_controls, qubit, column
+        )
+        if result.status == "applied":
+            self._cancel_gate_placement()
+            self._adapter.apply(result)
+            self._controller.set_selection(result.touched)
+            self.scroll_placements_into_view(result.touched)
+        elif self._ui is not None:
+            self._ui.show_error("Placement Error", "\n".join(result.messages))
 
     @property
     def selection_controller(self) -> SelectionController:
@@ -308,11 +381,13 @@ class CircuitCanvas(QWidget):
         return QSize(w, h)
 
     def _on_session_changed(self) -> None:
+        self._cancel_gate_placement()
         self._controller.prune(self._adapter.circuit)
         self._update_dimensions()
         self.update()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        self._cancel_gate_placement()
         gate = decode_gate_mime(event.mimeData())
         if gate is not None:
             self._palette_gate = gate
@@ -459,6 +534,11 @@ class CircuitCanvas(QWidget):
                 num_qubits=self._adapter.circuit.num_qubits,
                 num_columns=self._revealed_columns,
             )
+            if self._pending_gate is not None:
+                if cell is not None:
+                    self._pick_gate_qubit(cell)
+                event.accept()
+                return
             ctrl = bool(
                 event.modifiers()
                 & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.MetaModifier)
@@ -567,6 +647,10 @@ class CircuitCanvas(QWidget):
         super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        if self._pending_gate is not None and event.key() == Qt.Key.Key_Escape:
+            self._cancel_gate_placement()
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Escape and (
             self._controller.is_drag_initiated or self._controller.is_marquee_active
         ):

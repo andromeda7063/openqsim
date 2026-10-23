@@ -216,12 +216,6 @@ def test_qiskit_independent_oracle() -> None:
         ),
         ('OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\nh q[5];\n', "out-of-range", 4),
         ('OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\ncx q[0],q[0];\n', "repeated", 4),
-        ('OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[3];\ncx q[0],q[2];\n', "contiguous", 4),
-        (
-            'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[4];\nccx q[0],q[1],q[3];\n',
-            "contiguous",
-            4,
-        ),
         (
             'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\ncreg c[1];\nmeasure q[0] -> c[0];\n',
             "classical register",

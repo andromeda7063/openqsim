@@ -17,6 +17,7 @@ required.
 - Gate palette containing H, X, Y, Z, S, T, CNOT, Toffoli, and Measurement
 - Gate placement, deletion, movement, rectangular multi-selection,
   copy/paste, and keyboard editing
+- Control-first click placement of CNOT and Toffoli on any distinct qubits
 - Change target command for CNOT and Toffoli
 - Undo and redo for circuit mutations
 - Step Run with browsable initial and after-column simulation snapshots
@@ -194,11 +195,15 @@ layers remain usable without creating the PySide6 main window.
 - Gates execute in increasing column order.
 - At most one gate may occupy a given qubit wire in a given column.
 - Multi-qubit gates occupy every wire associated with their targets and controls.
-- CNOT and Toffoli occupy contiguous qubit wires in one column.
+- CNOT and Toffoli can connect any distinct qubits in one column.
+  Intermediate wires crossed by the connector are not operands.
 - For CNOT and Toffoli, exactly one occupied wire is the target and the others
   are controls. The target may be any occupied wire.
-- A newly placed CNOT or Toffoli puts its controls on the upper wires and its
-  target on the bottom wire; use **Change target** to move the target.
+- Click CNOT in the palette, then click its control cell and target cell.
+  For Toffoli, click two control cells and then the target. All cells must be
+  in the first control's column. Escape cancels without changing the circuit.
+- Dragging CNOT or Toffoli retains the adjacent default layout; use
+  **Change target** to move the target.
 - Gate semantics and OpenQASM argument order follow Qiskit:
   `cx control,target` and `ccx control1,control2,target`.
 - Each qubit may contain at most one Measurement.

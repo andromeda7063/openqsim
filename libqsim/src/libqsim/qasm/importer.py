@@ -209,10 +209,6 @@ def import_text(text: str) -> Circuit:
                 raise QasmError(f"Line {line_num}: Out-of-range qubit index in 'cx'")
             if c_idx == t_idx:
                 raise QasmError(f"Line {line_num}: Repeated operand in 'cx': q[{c_idx}]")
-            if abs(c_idx - t_idx) != 1:
-                raise QasmError(
-                    f"Line {line_num}: Non-contiguous cx operands q[{c_idx}] and q[{t_idx}]"
-                )
             if c_idx in measured_qubits or t_idx in measured_qubits:
                 raise QasmError(f"Line {line_num}: 'cx' operation on wire after measurement")
 
@@ -238,10 +234,6 @@ def import_text(text: str) -> Circuit:
             if len({c1_idx, c2_idx, t_idx}) != 3:
                 raise QasmError(f"Line {line_num}: Repeated operand in 'ccx'")
             wires = sorted([c1_idx, c2_idx, t_idx])
-            if wires != [wires[0], wires[0] + 1, wires[0] + 2]:
-                raise QasmError(
-                    f"Line {line_num}: Non-contiguous ccx operands q[{c1_idx}],q[{c2_idx}],q[{t_idx}]"
-                )
             if any(w in measured_qubits for w in wires):
                 raise QasmError(f"Line {line_num}: 'ccx' operation on wire after measurement")
 

@@ -251,6 +251,7 @@ class MainWindow(QMainWindow):
             commands=self._commands,
             parent=self,
         )
+        self._palette.gate_selected.connect(self._canvas.begin_gate_placement)
         self._canvas.setObjectName("circuit_canvas")
         self._commands.set_selection_controller(self._canvas.selection_controller)
         self._commands.on_paste_applied = self._canvas.scroll_placements_into_view

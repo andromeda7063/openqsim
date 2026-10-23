@@ -217,28 +217,14 @@ def test_invalid_duplicate_qubit_in_placement() -> None:
     assert errs2[0].offending_placement == p_dup_toff
 
 
-@pytest.mark.req("FR-2.6")
-def test_invalid_cnot_non_contiguous() -> None:
-    """CNOT placed on non-contiguous wires (e.g. q0 and q2) produces NON_CONTIGUOUS_QUBITS."""
-    p = GatePlacement(GateType.CNOT, targets=[2], controls=[0], column=0)
-    circuit = Circuit(num_qubits=3, placements=[p])
-    errs = validate(circuit)
-    assert len(errs) == 1
-    assert errs[0].code == ValidationErrorCode.NON_CONTIGUOUS_QUBITS
-    assert errs[0].offending_placement == p
-    assert isinstance(errs[0].message, str) and len(errs[0].message.strip()) > 0
-
-
-@pytest.mark.req("FR-2.6")
-def test_invalid_toffoli_non_contiguous() -> None:
-    """Toffoli placed on non-contiguous wires (e.g. q0, q1, q3) produces NON_CONTIGUOUS_QUBITS."""
-    p = GatePlacement(GateType.Toffoli, targets=[3], controls=[0, 1], column=0)
-    circuit = Circuit(num_qubits=4, placements=[p])
-    errs = validate(circuit)
-    assert len(errs) == 1
-    assert errs[0].code == ValidationErrorCode.NON_CONTIGUOUS_QUBITS
-    assert errs[0].offending_placement == p
-    assert isinstance(errs[0].message, str) and len(errs[0].message.strip()) > 0
+@pytest.mark.parametrize(
+    "gate,controls,target", [(GateType.CNOT, [0], 3), (GateType.Toffoli, [0, 3], 1)]
+)
+def test_nonadjacent_controls_are_valid(gate: GateType, controls: list[int], target: int) -> None:
+    placement = GatePlacement(gate, [target], controls, 0)
+    # The connector crosses an unrelated gate without occupying its qubit.
+    circuit = Circuit(4, [placement, GatePlacement(GateType.H, [2], [], 0)])
+    assert validate(circuit) == []
 
 
 @pytest.mark.req("FR-2.7")

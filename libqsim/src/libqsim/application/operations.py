@@ -18,6 +18,7 @@ __all__ = [
     "delete_gates",
     "move_gates",
     "paste",
+    "place_controlled_gate",
     "place_gate",
     "plan_resize",
     "resize",
@@ -101,6 +102,24 @@ def place_gate(
         messages=(),
         touched=(placement,),
     )
+
+
+def place_controlled_gate(
+    circuit: Circuit,
+    gate_type: GateType,
+    controls: Iterable[int],
+    target: int,
+    column: int,
+) -> OperationResult:
+    """Place an explicitly wired controlled gate as one validated mutation."""
+    if gate_type not in (GateType.CNOT, GateType.Toffoli):
+        return OperationResult("rejected", circuit, ("Choose CNOT or Toffoli.",))
+    placement = GatePlacement(gate_type, (target,), controls, column)
+    candidate = circuit.with_placements((*circuit.placements, placement))
+    errors = validate(candidate)
+    if errors:
+        return OperationResult("rejected", circuit, tuple(e.message for e in errors))
+    return OperationResult("applied", candidate, touched=(placement,))
 
 
 def delete_gates(
