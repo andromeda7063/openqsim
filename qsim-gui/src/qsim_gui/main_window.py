@@ -1,13 +1,25 @@
 """Main window of the OpenQSim application."""
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
-from libqsim.application.guarded import run_guarded
+from libqsim.application.guarded import UserChoice
 from libqsim.application.operations import plan_resize, resize
 from libqsim.application.session import EditorSession, SaveStatus, SimulationStatus
-from libqsim.examples import list_examples
+from libqsim.examples import CircuitExample, list_examples
 from PySide6.QtCore import QSettings, QSize, Qt
-from PySide6.QtGui import QAction, QCloseEvent, QIcon, QImage
+from PySide6.QtGui import (
+    QAction,
+    QCloseEvent,
+    QColor,
+    QFont,
+    QFontMetrics,
+    QIcon,
+    QImage,
+    QPaintEvent,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -18,7 +30,13 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QStatusBar,
+    QStyle,
+    QStyleOptionTab,
+    QStylePainter,
+    QTabBar,
+    QTabWidget,
     QToolBar,
+    QToolButton,
     QWidget,
 )
 
@@ -32,6 +50,42 @@ from qsim_gui.widgets.circuit_canvas import CircuitCanvas
 from qsim_gui.widgets.gate_palette import GatePalette
 from qsim_gui.widgets.qasm_panel import QasmPanel
 from qsim_gui.widgets.results_panel import ResultsPanel
+
+
+@dataclass
+class DocumentContext:
+    page: QWidget
+    adapter: SessionAdapter
+    canvas: CircuitCanvas
+    results_panel: ResultsPanel
+    qasm_panel: QasmPanel
+    palette: GatePalette
+    changed_callback: Callable[[], None] | None = None
+
+
+class DocumentTabBar(QTabBar):
+    """Paint dirty document labels in bold while retaining native tab styling."""
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QStylePainter(self)
+        for index in range(self.count()):
+            option = QStyleOptionTab()
+            self.initStyleOption(option, index)
+            font = QFont(self.font())
+            font.setBold(bool(self.tabData(index)))
+            painter.setFont(font)
+            option.fontMetrics = QFontMetrics(font)
+            painter.drawControl(QStyle.ControlElement.CE_TabBarTab, option)
+
+    def tabSizeHint(self, index: int) -> QSize:
+        size = super().tabSizeHint(index)
+        if self.tabData(index):
+            font = QFont(self.font())
+            font.setBold(True)
+            bold_width = QFontMetrics(font).horizontalAdvance(self.tabText(index))
+            regular_width = self.fontMetrics().horizontalAdvance(self.tabText(index))
+            size.setWidth(size.width() + bold_width - regular_width)
+        return size
 
 
 class MainWindow(QMainWindow):
@@ -58,15 +112,31 @@ class MainWindow(QMainWindow):
         self._commands.on_export_circuit_image = self.export_circuit_image
         self._commands.on_export_bloch_image = self.export_bloch_image
         self._commands.on_export_histogram_image = self.export_histogram_image
+        self._commands.on_new_document = self.new_document
+        self._commands.on_open_document = self.open_document
+        self._commands.on_import_document = self.import_document
+        self._commands.on_example_document = self.example_document
+        self._commands.can_save_path = self._can_save_path
         self._commands.enable_file_actions(True)
 
         self._setup_ui()
-        self._adapter.changed.connect(self._on_session_changed)
-        self._on_session_changed()
+        self._contexts: dict[QWidget, DocumentContext] = {}
+        self._active_context: DocumentContext | None = None
+        self._adapter = adapter
+        self._add_document(adapter)
 
     @property
     def adapter(self) -> SessionAdapter:
-        return self._adapter
+        return self._active.adapter
+
+    @property
+    def tabs(self) -> QTabWidget:
+        return self._tabs
+
+    @property
+    def _active(self) -> DocumentContext:
+        assert self._active_context is not None
+        return self._active_context
 
     @property
     def commands(self) -> CommandActions:
@@ -78,15 +148,15 @@ class MainWindow(QMainWindow):
 
     @property
     def canvas(self) -> CircuitCanvas:
-        return self._canvas
+        return self._active.canvas
 
     @property
     def palette(self) -> GatePalette:
-        return self._palette
+        return self._active.palette
 
     @property
     def results_panel(self) -> ResultsPanel:
-        return self._results_panel
+        return self._active.results_panel
 
     @property
     def help_windows(self) -> list[HelpWindow]:
@@ -241,66 +311,254 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(4, 4, 4, 4)
         layout.setSpacing(6)
 
-        # Three regions: gate palette, scrollable canvas, results panel
-        self._palette = GatePalette(parent=self)
-        self._palette.setObjectName("palette_region")
+        self._tabs = QTabWidget(central_widget)
+        self._tabs.setTabBar(DocumentTabBar(self._tabs))
+        self._tabs.setObjectName("editor_tabs")
+        self._tabs.setTabsClosable(False)
+        self._tabs.currentChanged.connect(self._activate_tab)
+        self._tabs.tabBar().setObjectName("editor_tab_bar")
+        self._tabs.tabBar().tabBarClicked.connect(self._activate_tab)
 
-        self._canvas = CircuitCanvas(
-            adapter=self._adapter,
+        layout.addWidget(self._tabs)
+
+    def _make_document_page(self, adapter: SessionAdapter) -> DocumentContext:
+        """Create isolated editor widgets for one retained session."""
+        page = QWidget(self._tabs)
+        page_layout = QHBoxLayout(page)
+        page_layout.setContentsMargins(4, 4, 4, 4)
+        page_layout.setSpacing(6)
+        palette = GatePalette(parent=page)
+        palette.setObjectName("palette_region")
+        canvas = CircuitCanvas(
+            adapter=adapter,
             ui=self._ui,
             commands=self._commands,
-            parent=self,
+            parent=page,
         )
-        self._palette.gate_selected.connect(self._canvas.begin_gate_placement)
-        self._canvas.setObjectName("circuit_canvas")
-        self._commands.set_selection_controller(self._canvas.selection_controller)
-        self._commands.on_paste_applied = self._canvas.scroll_placements_into_view
+        palette.gate_selected.connect(canvas.begin_gate_placement)
+        canvas.setObjectName("circuit_canvas")
 
-        self._canvas_scroll = QScrollArea(self)
-        self._canvas_scroll.setObjectName("canvas_region")
-        self._canvas_scroll.setWidget(self._canvas)
-        self._canvas_scroll.setWidgetResizable(False)
+        canvas_scroll = QScrollArea(page)
+        canvas_scroll.setObjectName("canvas_region")
+        canvas_scroll.setWidget(canvas)
+        canvas_scroll.setWidgetResizable(False)
 
-        self._results_panel = ResultsPanel(adapter=self._adapter, parent=self)
-        self._results_panel.setObjectName("results_region")
+        results_panel = ResultsPanel(adapter=adapter, parent=page)
+        results_panel.setObjectName("results_region")
 
-        self._qasm_panel = QasmPanel(
-            adapter=self._adapter,
+        qasm_panel = QasmPanel(
+            adapter=adapter,
             on_apply=self._commands.handle_apply_qasm,
-            parent=self,
+            parent=page,
         )
 
-        workspace = QSplitter(Qt.Orientation.Horizontal, central_widget)
+        workspace = QSplitter(Qt.Orientation.Horizontal, page)
         workspace.setObjectName("workspace_splitter")
-        workspace.addWidget(self._palette)
-        workspace.addWidget(self._canvas_scroll)
-        workspace.addWidget(self._qasm_panel)
+        workspace.addWidget(palette)
+        workspace.addWidget(canvas_scroll)
+        workspace.addWidget(qasm_panel)
         workspace.setSizes([60, 1200, 380])
 
-        regions = QSplitter(Qt.Orientation.Vertical, central_widget)
+        regions = QSplitter(Qt.Orientation.Vertical, page)
         regions.setObjectName("main_splitter")
         regions.addWidget(workspace)
-        regions.addWidget(self._results_panel)
+        regions.addWidget(results_panel)
         regions.setSizes([600, 400])
-        self._results_panel.setMinimumHeight(350)
+        results_panel.setMinimumHeight(350)
 
-        layout.addWidget(regions)
+        page_layout.addWidget(regions)
+        return DocumentContext(page, adapter, canvas, results_panel, qasm_panel, palette, None)
 
     def _setup_status_bar(self) -> None:
-        status_bar = QStatusBar(self)
-        status_bar.setObjectName("status_bar")
-        self.setStatusBar(status_bar)
+        self.setStatusBar(QStatusBar(self))
 
-        self._save_status_label = QLabel("Save: Clean", self)
-        self._save_status_label.setObjectName("save_status_label")
-        self._save_status_label.setProperty("status", "clean")
+    def _add_document(self, adapter: SessionAdapter, title: str | None = None) -> int:
+        context = self._make_document_page(adapter)
+        self._contexts[context.page] = context
+        context.changed_callback = lambda page=context.page: self._refresh_page(page)
+        adapter.changed.connect(context.changed_callback)
+        close_button = QToolButton(self._tabs.tabBar())
+        close_button.setObjectName("tab_close_button")
+        close_button.setAutoRaise(True)
+        close_button.setToolTip("Close tab")
+        close_button.setAccessibleName(f"Close {title or self._document_title(adapter)}")
+        close_button.clicked.connect(
+            lambda checked=False, page=context.page: self._close_page(page)
+        )
+        with self._blocked_tab_changes():
+            index = self._tabs.addTab(context.page, title or self._document_title(adapter))
+            self._tabs.tabBar().setTabButton(index, QTabBar.ButtonPosition.RightSide, close_button)
+        self._tabs.setCurrentIndex(index)
+        self._activate_tab(index)
+        return index
 
-        self._sim_status_label = QLabel("Simulation: None", self)
-        self._sim_status_label.setObjectName("sim_status_label")
-        self._sim_status_label.setProperty("status", "none")
+    @contextmanager
+    def _blocked_tab_changes(self) -> Iterator[None]:
+        previous = self._tabs.blockSignals(True)
+        try:
+            yield
+        finally:
+            self._tabs.blockSignals(previous)
 
-        status_bar.addPermanentWidget(self._save_status_label)
-        status_bar.addPermanentWidget(self._sim_status_label)
+    @staticmethod
+    def _document_title(adapter: SessionAdapter) -> str:
+        return adapter.file_path.name if adapter.file_path is not None else "Untitled"
+
+    def _close_page(self, page: QWidget) -> bool:
+        index = self._tabs.indexOf(page)
+        return self.close_tab(index) if index >= 0 else False
+
+    def close_tab(self, index: int) -> bool:
+        """Close one document after resolving its unsaved changes."""
+        page = self._tabs.widget(index) if 0 <= index < self._tabs.count() else None
+        context = self._contexts.get(page)
+        if context is None:
+            return False
+        if context.adapter.save_status == SaveStatus.DIRTY:
+            self._tabs.setCurrentIndex(index)
+            choice = self._ui.prompt_save_changes(
+                "Unsaved Changes",
+                f"Save changes before closing {self._document_title(context.adapter)}?",
+            )
+            if choice == UserChoice.CANCEL:
+                return False
+            if choice == UserChoice.SAVE and not self._commands.handle_save():
+                return False
+        with self._blocked_tab_changes():
+            self._tabs.removeTab(index)
+        self._contexts.pop(context.page, None)
+        if context.changed_callback is not None:
+            context.adapter.changed.disconnect(context.changed_callback)
+        context.page.deleteLater()
+        if self._tabs.count():
+            self._activate_tab(self._tabs.currentIndex())
+        if self._tabs.count() == 0:
+            self.new_document()
+        return True
+
+    def _activate_tab(self, index: int) -> None:
+        page = self._tabs.widget(index) if index >= 0 else None
+        context = self._contexts.get(page)
+        if context is None:
+            return
+        self._active_context = context
+        self._adapter = context.adapter
+        self._canvas = context.canvas
+        self._results_panel = context.results_panel
+        self._commands.set_context(context.adapter, context.canvas.selection_controller)
+        self._commands.on_paste_applied = context.canvas.scroll_placements_into_view
+        self._on_session_changed()
+        for tab_index in range(self._tabs.count()):
+            self._refresh_page(self._tabs.widget(tab_index))
+        context.canvas.setFocus()
+
+    def _refresh_page(self, page: QWidget) -> None:
+        index = self._tabs.indexOf(page)
+        if index >= 0:
+            self._refresh_tab(index)
+            if index == self._tabs.currentIndex():
+                self._on_session_changed()
+
+    def _refresh_tab(self, index: int) -> None:
+        context = self._contexts.get(self._tabs.widget(index)) if index >= 0 else None
+        if context is None:
+            return
+        dirty = context.adapter.save_status == SaveStatus.DIRTY
+        stale = context.adapter.simulation_status == SimulationStatus.STALE
+        current = index == self._tabs.currentIndex()
+        self._tabs.tabBar().setTabTextColor(
+            index, QColor("#f4c66a") if stale else QColor("#ffffff")
+        )
+        context.page.setProperty("dirty", dirty)
+        context.page.setProperty("stale", stale)
+        context.page.setProperty("current", current)
+        button = self._tabs.tabBar().tabButton(index, QTabBar.ButtonPosition.RightSide)
+        if isinstance(button, QToolButton):
+            button.setText("●" if dirty else "×")
+            button.setFont(
+                QFont(button.font().family(), button.font().pointSize(), QFont.Weight.Normal)
+            )
+            button.setStyleSheet("color: #f4c66a;" if stale else "color: #ffffff;")
+        self._tabs.tabBar().setTabData(index, dirty)
+        self._tabs.setTabText(index, self._document_title(context.adapter))
+        self._tabs.tabBar().setTabToolTip(
+            index,
+            f"Unsaved changes — {self._document_title(context.adapter)}"
+            if dirty
+            else self._document_title(context.adapter),
+        )
+        self._tabs.tabBar().update()
+        self._tabs.tabBar().updateGeometry()
+        self._tabs.updateGeometry()
+
+    def new_document(self) -> bool:
+        self._add_document(SessionAdapter(EditorSession()))
+        return True
+
+    def _can_save_path(self, path: Path) -> bool:
+        candidate = path.expanduser().resolve()
+        return all(
+            context.page is self._active.page
+            or context.adapter.file_path is None
+            or context.adapter.file_path.resolve() != candidate
+            for context in self._contexts.values()
+        )
+
+    def open_document(self, path: Path | str | None = None) -> bool:
+        target = (
+            Path(path)
+            if path is not None
+            else self._ui.choose_open_file(
+                "Open Circuit", "OpenQSim Circuit (*.qcs);;All Files (*)"
+            )
+        )
+        if target is None:
+            return False
+        target = target.expanduser().resolve()
+        existing = next(
+            (
+                i
+                for i in range(self._tabs.count())
+                if self._contexts[self._tabs.widget(i)].adapter.file_path is not None
+                and self._contexts[self._tabs.widget(i)].adapter.file_path.resolve() == target
+            ),
+            None,
+        )
+        if existing is not None:
+            self._tabs.setCurrentIndex(existing)
+            return True
+        adapter = SessionAdapter(EditorSession())
+        outcome = adapter.session.open(target)
+        if not outcome.ok:
+            self._ui.show_error("Open Error", outcome.message)
+            return False
+        self._add_document(adapter)
+        return True
+
+    def import_document(self, path: Path | str | None = None) -> bool:
+        target = (
+            Path(path)
+            if path is not None
+            else self._ui.choose_open_file("Import OpenQASM", "OpenQASM (*.qasm);;All Files (*)")
+        )
+        if target is None:
+            return False
+        adapter = SessionAdapter(EditorSession())
+        outcome = adapter.session.import_qasm(target)
+        if not outcome.ok:
+            self._ui.show_error("Import Error", outcome.message)
+            return False
+        self._add_document(adapter)
+        return True
+
+    def example_document(self, example: CircuitExample) -> bool:
+        session = EditorSession()
+        outcome = session.load_example(example)
+        if not outcome.ok:
+            self._ui.show_error("Load Example Error", outcome.message)
+            return False
+        self._add_document(SessionAdapter(session))
+        return True
 
     def _on_qubit_count_changed(self, n: int) -> None:
         curr_n = self._adapter.circuit.num_qubits
@@ -335,9 +593,9 @@ class MainWindow(QMainWindow):
 
     def _read_theme(self) -> Theme:
         try:
-            return Theme(self._settings.value("appearance/theme", Theme.DARK.value))
+            return Theme(self._settings.value("appearance/theme", Theme.DARK_PURPLE.value))
         except ValueError:
-            return Theme.DARK
+            return Theme.DARK_PURPLE
 
     @property
     def theme(self) -> Theme:
@@ -369,49 +627,27 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{file_name} [*] - OpenQSim")
         self.setWindowModified(self._adapter.save_status == SaveStatus.DIRTY)
 
-        # Save status indicator
-        if self._adapter.save_status == SaveStatus.DIRTY:
-            self._save_status_label.setText("Save: Dirty")
-            self._save_status_label.setProperty("status", "dirty")
-        else:
-            self._save_status_label.setText("Save: Clean")
-            self._save_status_label.setProperty("status", "clean")
-        self._save_status_label.style().unpolish(self._save_status_label)
-        self._save_status_label.style().polish(self._save_status_label)
-
-        # Simulation status indicator
-        sim_status = self._adapter.simulation_status
-        if sim_status == SimulationStatus.STALE:
-            self._sim_status_label.setText("Simulation: Stale")
-            self._sim_status_label.setProperty("status", "stale")
-        elif sim_status == SimulationStatus.CURRENT:
-            self._sim_status_label.setText("Simulation: Current")
-            self._sim_status_label.setProperty("status", "current")
-        else:
-            self._sim_status_label.setText("Simulation: None")
-            self._sim_status_label.setProperty("status", "none")
-        self._sim_status_label.style().unpolish(self._sim_status_label)
-        self._sim_status_label.style().polish(self._sim_status_label)
+        index = self._tabs.currentIndex()
+        self._refresh_tab(index)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Handle window close event guarded by SaveStatus."""
-        if self._adapter.save_status == SaveStatus.DIRTY:
+        for index in reversed(range(self._tabs.count())):
+            context = self._contexts[self._tabs.widget(index)]
+            if context.adapter.save_status != SaveStatus.DIRTY:
+                continue
+            self._tabs.setCurrentIndex(index)
             choice = self._ui.prompt_save_changes(
                 "Unsaved Changes",
-                "Save changes before closing OpenQSim?",
+                f"Save changes before closing OpenQSim? ({self._document_title(context.adapter)})",
             )
-            success = run_guarded(
-                self._adapter.session,
-                choice,
-                self._commands.handle_save,
-                lambda: None,
-            )
-            if success:
-                event.accept()
-            else:
+            if choice == UserChoice.CANCEL:
                 event.ignore()
-        else:
-            event.accept()
+                return
+            if choice == UserChoice.SAVE and not self._commands.handle_save():
+                event.ignore()
+                return
+        event.accept()
 
     def export_circuit_image(self, path: Path | str | None = None) -> bool:
         """Export the currently revealed circuit canvas as a PNG image."""

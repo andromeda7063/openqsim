@@ -20,6 +20,7 @@ required.
 - Control-first click placement of CNOT and Toffoli on any distinct qubits
 - Change target command for CNOT and Toffoli
 - Undo and redo for circuit mutations
+- Multiple independent circuit editor tabs with per-tab save and simulation state
 - Step Run with browsable initial and after-column simulation snapshots
 - Structural circuit validation
 - Exact noiseless statevector simulation using Qiskit Aer
@@ -260,16 +261,18 @@ Example:
 Loading is strict: malformed files, unknown fields, non-integer values, and
 unsupported schema versions are rejected without changing the current circuit.
 
-Importing OpenQASM creates a new **unsaved** session (no file path, Save status
-`Dirty`); a `.qasm` file never becomes the session file. New, Open, Import, and
-Exit prompt with `Save` / `Don't Save` / `Cancel` when there are unsaved
-changes.
+Each editor tab owns an independent circuit session, including its save state,
+simulation result, and undo/redo history. New, Open, Import, and Examples add
+sessions in new tabs, leaving existing tabs open. Importing OpenQASM creates a
+new **unsaved** session (no file path, Save status `Dirty`); a `.qasm` file
+never becomes the session file. Closing a dirty tab or exiting with unsaved
+sessions offers `Save` / `Don't Save` / `Cancel` for the affected session.
 
 The exact schema is documented in
 [`docs/qcs-format.md`](docs/qcs-format.md).
 
-The headless `EditorSession` owns the current circuit, file path, saved
-baseline, undo/redo history, result, trace, selected snapshot, and statuses.
+The headless `EditorSession` owns one tab's circuit, file path, saved baseline,
+undo/redo history, result, trace, selected snapshot, and statuses.
 `libqsim/README.md` documents its public API and snapshot contract.
 
 ## OpenQASM 2.0

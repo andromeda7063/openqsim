@@ -5,6 +5,10 @@ selection and clipboard commands, session controls, an editable OpenQASM panel,
 and visualisation of simulation results. Circuit rules and lifecycle state are
 owned by the headless `libqsim` package; this package adapts them to Qt.
 
+Each open circuit has its own editor tab, including its save state, simulation
+result, and undo/redo history. Dirty tabs are bold with a dot, stale-result tabs
+are yellow, and closing a dirty tab offers Save, Don't Save, or Cancel.
+
 ## Launch
 
 From the repository root with the project environment installed:
@@ -21,14 +25,15 @@ uv run python -m qsim_gui.app
   hold a drag or marquee at a viewport edge to scroll or reveal more content.
 - The OpenQASM 2.0 panel shows the circuit as editable text. Syntax and
   supported-subset checks update while editing; **Apply to Circuit** is
-  available only for valid supported programs.
+  available only for valid supported programs and applies to the selected tab.
 - Run displays the final simulation snapshot. Step Run displays the initial
   snapshot and enables Previous / Next navigation through the initial state and
   states after occupied columns.
 - Bloch spheres and the computational-basis histogram show the selected
   snapshot. Results remain in memory and are not included in `.qcs` files.
 - Built-in examples are available from the Examples menu. Dark and Dark Purple
-  appearance themes are selectable in Edit > Preferences.
+  appearance themes are selectable in Edit > Preferences; Dark Purple is the
+  default.
 
 ## Development checks
 

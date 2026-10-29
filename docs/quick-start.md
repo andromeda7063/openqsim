@@ -6,8 +6,12 @@ This guide walks through a 2-qubit Bell-state circuit.
 
 Launch the application.
 
-Open **Edit -> Preferences...** to choose **Dark** or **Dark Purple**. The
-selection is saved for the next launch.
+Open **Edit -> Preferences...** to choose **Dark** or **Dark Purple**. Dark
+Purple is the default, and the selection is saved for the next launch.
+
+Each open circuit has its own editor tab. A bold tab with a dot has unsaved
+changes; a yellow tab has a simulation result that is stale after an edit. Close
+a dirty tab to choose **Save**, **Don't Save**, or **Cancel**.
 
 The compact gate palette is the vertical icon column at the left; hover over
 an icon to read its tooltip. The circuit uses conventional quantum gate
@@ -24,18 +28,16 @@ A new application starts with:
 
 - 2 qubits;
 - no gate placements;
-- Save status `Clean`;
-- Simulation status `None`.
+- Save status `Clean` in its editor tab;
+- Simulation status `None` in its editor tab.
 
 ## Load an example
 
 Open the **Examples** menu and choose one of the five circuits. Each entry
-shows a short description in its tooltip. Loading an example replaces the
-current circuit and opens it as an unsaved session (`Save: Dirty`,
-`Simulation: None`). If your current session is dirty, choose **Save**,
-**Don't Save**, or **Cancel**. Examples are editable; use **Save As** to keep
-one as a `.qcs` file. Try **Bell state**, then Run to inspect its entangled
-output.
+shows a short description in its tooltip. Loading an example opens it in a new
+editor tab as an unsaved session (`Dirty`, `Simulation: None`). Examples are
+editable; use **Save As** to keep one as a `.qcs` file. Try **Bell state**, then
+Run to inspect its entangled output.
 
 ## 2. Add an H Gate
 
@@ -126,9 +128,11 @@ Use Save or Save As to write the circuit to a `.qcs` file.
 The `.qcs` file stores the circuit definition, not the simulation result.
 
 OpenQASM import and export convert to and from a circuit only. Importing a
-`.qasm` file creates a new unsaved circuit; use Save As to store it as `.qcs`.
-The OpenQASM editor shows the current circuit and checks syntax as you edit.
-Use **Apply to Circuit** to replace the circuit with valid supported QASM.
+`.qasm` file creates a new unsaved circuit in its own editor tab; use Save As
+to store it as `.qcs`. The OpenQASM editor shows the selected tab's circuit and
+checks syntax as you edit.
+Use **Apply to Circuit** to replace the selected tab's circuit with valid
+supported QASM.
 
 ## 9. Useful Keyboard Shortcuts
 

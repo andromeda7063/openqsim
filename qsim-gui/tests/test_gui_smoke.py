@@ -8,7 +8,7 @@ from libqsim.application.operations import place_gate
 from libqsim.application.session import EditorSession, SimulationStatus
 from libqsim.domain.models import GateType
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSplitter, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QSplitter, QTabBar, QToolButton, QWidget
 from qsim_gui.dialogs import StubUserInterface
 from qsim_gui.main_window import MainWindow
 from qsim_gui.state import SessionAdapter
@@ -60,38 +60,35 @@ def test_main_window_construction_and_regions(qapp: QApplication) -> None:
 
 
 @pytest.mark.req("FR-3.8")
-def test_status_bar_indicators_and_stale_style(qapp: QApplication) -> None:
+def test_tab_indicators_and_stale_style(qapp: QApplication) -> None:
     session = EditorSession()
     adapter = SessionAdapter(session)
     ui = StubUserInterface()
     window = MainWindow(adapter=adapter, ui=ui)
 
-    save_label = window.findChild(QLabel, "save_status_label")
-    sim_label = window.findChild(QLabel, "sim_status_label")
-    assert save_label is not None
-    assert sim_label is not None
-
-    # Initial clean state
-    assert save_label.text() == "Save: Clean"
-    assert sim_label.text() == "Simulation: None"
+    # Save and simulation status are shown on the document tab.
+    assert window.findChild(QWidget, "save_status_label") is None
+    assert window.findChild(QWidget, "sim_status_label") is None
+    tab_bar = window.tabs.tabBar()
+    close = tab_bar.tabButton(0, QTabBar.ButtonPosition.RightSide)
+    assert isinstance(close, QToolButton)
+    assert close.text() == "×"
+    assert tab_bar.tabTextColor(0).name() == "#ffffff"
 
     # Run on clean empty circuit
     window.commands.action_run.trigger()
-    assert sim_label.text() == "Simulation: Current"
     assert adapter.simulation_status == SimulationStatus.CURRENT
 
     # Mutate circuit to make simulation Stale and Save Dirty
     res = place_gate(session.circuit, GateType.H, qubit=0, column=0)
     adapter.apply(res)
 
-    assert save_label.text() == "Save: Dirty"
+    assert tab_bar.tabData(0) is True
+    assert tab_bar.tabText(0) == "Untitled"
     assert window.isWindowModified() is True
-    assert sim_label.text() == "Simulation: Stale"
     assert adapter.simulation_status == SimulationStatus.STALE
-
-    # Distinct "out of date" style must be applied
-    assert sim_label.property("status") == "stale"
-    assert 'QLabel#sim_status_label[status="stale"]' in qapp.styleSheet()
+    assert close.text() == "●"
+    assert tab_bar.tabTextColor(0).name() == "#f4c66a"
 
 
 @pytest.mark.req("NFR-2.2")

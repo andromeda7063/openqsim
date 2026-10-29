@@ -181,9 +181,9 @@ Imported operations are placed into successive editor columns according to
 statement order.
 
 OpenQASM is only converted to or from a circuit. The application always edits a
-`.qcs` session: a successful import replaces the current session with a new
-unsaved `.qcs` session (no file path, no saved baseline) and never makes the
-`.qasm` file the session file.
+`.qcs` session: a successful import opens a new tab with an unsaved session (no
+file path, no saved baseline) and never makes the `.qasm` file the session file.
+The active tab and its session remain open.
 
 `cx` and `ccx` use Qiskit argument order (controls first, target last).
 
@@ -247,17 +247,20 @@ Undo and Redo change the circuit and recalculate Save status. They make any
 retained simulation result stale and do not restore historical simulation
 results.
 
-The application edits a single `.qcs` session: a circuit, an optional file path,
-and an optional saved baseline. A session with no saved baseline is always
-`Dirty`.
+Each editor tab owns an independent `.qcs` session: a circuit, an optional file
+path, an optional saved baseline, simulation result, and undo/redo history. A
+session with no saved baseline is always `Dirty`. The GUI presents these
+sessions as tabs while the application session layer owns each session's state.
 
-Successful New and Load/Open establish the resulting circuit as clean, clear
-simulation results, and clear undo/redo history. A successful Import replaces
-the session with a new unsaved session (no file path, no baseline), so Save
-status is `Dirty`; it also clears simulation results and undo/redo history.
+New, Load/Open, Import, and Load Example create a new editor tab with an
+independent session; the existing tabs remain open. Successful New and
+Load/Open establish the resulting circuit as clean. Import and Load Example
+create unsaved sessions with no file path or baseline, so Save status is
+`Dirty`. Each new session starts with no simulation result and empty undo/redo
+history.
 
-New, Load/Open, Import, and Exit prompt `Save` / `Don't Save` / `Cancel` when
-Save status is `Dirty`.
+Closing a dirty editor tab and exiting with dirty sessions offer `Save` /
+`Don't Save` / `Cancel` for the affected session.
 
 A failed Run leaves the retained result and its Simulation status unchanged.
 

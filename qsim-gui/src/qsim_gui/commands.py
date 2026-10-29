@@ -37,6 +37,12 @@ class CommandActions:
         self._adapter = adapter
         self._ui = ui
         self._selection_controller: SelectionController | None = None
+        self._unsubscribe_selection: Callable[[], None] | None = None
+        self.on_new_document: Callable[[], bool] | None = None
+        self.on_open_document: Callable[[Path | str | None], bool] | None = None
+        self.on_import_document: Callable[[Path | str | None], bool] | None = None
+        self.on_example_document: Callable[[CircuitExample], bool] | None = None
+        self.can_save_path: Callable[[Path], bool] | None = None
         self._clipboard: Clipboard | None = None
         self.on_paste_applied: Callable[[tuple[GatePlacement, ...]], None] | None = None
 
@@ -157,8 +163,21 @@ class CommandActions:
 
     def set_selection_controller(self, controller: SelectionController) -> None:
         """Bind a selection controller and listen to selection changes."""
+        if self._unsubscribe_selection is not None:
+            self._unsubscribe_selection()
         self._selection_controller = controller
-        self._selection_controller.subscribe(self.update_actions)
+        self._unsubscribe_selection = controller.subscribe(self.update_actions)
+        self.update_actions()
+
+    def set_context(self, adapter: SessionAdapter, controller: SelectionController) -> None:
+        """Bind shared actions to the currently visible document."""
+        try:
+            self._adapter.changed.disconnect(self.update_actions)
+        except RuntimeError:
+            pass
+        self._adapter = adapter
+        self._adapter.changed.connect(self.update_actions)
+        self.set_selection_controller(controller)
         self.update_actions()
 
     def update_actions(self) -> None:
@@ -287,6 +306,8 @@ class CommandActions:
 
     def handle_new(self) -> bool:
         """Create a new circuit, prompting if session is dirty."""
+        if self.on_new_document is not None:
+            return self.on_new_document()
         success = False
 
         def action() -> bool:
@@ -308,6 +329,8 @@ class CommandActions:
 
     def handle_load_example(self, example: CircuitExample) -> bool:
         """Load a built-in example as a new unsaved session."""
+        if self.on_example_document is not None:
+            return self.on_example_document(example)
         success = False
 
         def action() -> bool:
@@ -331,6 +354,8 @@ class CommandActions:
 
     def handle_open(self, path: Path | str | None = None) -> bool:
         """Open a .qcs file, prompting if session is dirty."""
+        if self.on_open_document is not None:
+            return self.on_open_document(path)
         success = False
 
         def action() -> bool:
@@ -385,6 +410,9 @@ class CommandActions:
         )
         if target_path is None:
             return False
+        if self.can_save_path is not None and not self.can_save_path(target_path):
+            self._ui.show_error("Save Error", "That circuit file is already open in another tab.")
+            return False
         outcome = self._adapter.session.save_as(target_path)
         if not outcome.ok:
             self._ui.show_error("Save Error", outcome.message)
@@ -393,6 +421,8 @@ class CommandActions:
 
     def handle_import_qasm(self, path: Path | str | None = None) -> bool:
         """Import OpenQASM 2.0 file, prompting if session is dirty."""
+        if self.on_import_document is not None:
+            return self.on_import_document(path)
         success = False
 
         def action() -> bool:

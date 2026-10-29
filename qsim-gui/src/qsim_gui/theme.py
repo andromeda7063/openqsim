@@ -84,9 +84,13 @@ def apply_theme(app: QApplication, theme: Theme) -> None:
             border-radius: 6px; padding: 6px; font-weight: 600;
         }}
         QLabel#empty_state_label, QLabel#explanation_label {{ color: #a9afbd; }}
-        QLabel#save_status_label[status="dirty"] {{ color: #f4c66a; font-weight: 600; }}
-        QLabel#sim_status_label[status="stale"] {{ color: #f4c66a; font-weight: 600; }}
-        QLabel#sim_status_label[status="current"] {{ color: #75d6a4; font-weight: 600; }}
+        QTabBar#editor_tab_bar::tab {{
+            background: #1d2028; border: 1px solid #303541; border-bottom: 0;
+            padding: 7px 12px;
+        }}
+        QTabBar#editor_tab_bar::tab:selected {{
+            background: #252936; border-top: 2px solid {accent};
+        }}
         QLabel#qasm_status[state="error"] {{ color: #ff8585; }}
         QLabel#qasm_status[state="warning"] {{ color: #f4c66a; }}
         QLabel#qasm_status[state="valid"] {{ color: #75d6a4; }}
