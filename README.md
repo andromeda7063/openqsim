@@ -8,6 +8,9 @@ noiseless statevector simulation on a classical computer using Qiskit Aer.
 It does not execute circuits on quantum hardware and does not require network
 access.
 
+The current release is **v1.2**, including the v1.1 workspace and simulation
+updates. See the [changelog](CHANGELOG.md) for release details.
+
 The release is source-run; a packaged installer or bundled executable is not
 required.
 
@@ -17,8 +20,11 @@ required.
 - Gate palette containing H, X, Y, Z, S, T, CNOT, Toffoli, and Measurement
 - Gate placement, deletion, movement, rectangular multi-selection,
   copy/paste, and keyboard editing
+- Control-first click placement of CNOT and Toffoli on any distinct qubits
 - Change target command for CNOT and Toffoli
 - Undo and redo for circuit mutations
+- Multiple independent circuit editor tabs with per-tab save and simulation state
+- Step Run with browsable initial and after-column simulation snapshots
 - Structural circuit validation
 - Exact noiseless statevector simulation using Qiskit Aer
 - Per-qubit reduced-state Bloch-sphere visualisation
@@ -26,9 +32,15 @@ required.
 - PNG export of the circuit, Bloch-sphere view, and histogram view
 - Local `.qcs` JSON session files
 - OpenQASM 2.0 import and export for the explicitly supported subset
+- Editable OpenQASM panel with syntax and supported-subset feedback
+- Built-in editable circuit examples and Dark / Dark Purple themes
 - Non-GUI simulation API
 - Local user documentation and gate tooltips
 - Offline operation
+
+The canvas reveals columns as needed up to the 50-column editor limit. During
+dragging or marquee selection, hold the pointer near a viewport edge to scroll
+or reveal more canvas content.
 
 ## Requirements
 
@@ -187,11 +199,15 @@ layers remain usable without creating the PySide6 main window.
 - Gates execute in increasing column order.
 - At most one gate may occupy a given qubit wire in a given column.
 - Multi-qubit gates occupy every wire associated with their targets and controls.
-- CNOT and Toffoli occupy contiguous qubit wires in one column.
+- CNOT and Toffoli can connect any distinct qubits in one column.
+  Intermediate wires crossed by the connector are not operands.
 - For CNOT and Toffoli, exactly one occupied wire is the target and the others
   are controls. The target may be any occupied wire.
-- A newly placed CNOT or Toffoli puts its controls on the upper wires and its
-  target on the bottom wire; use **Change target** to move the target.
+- Click CNOT in the palette, then click its control cell and target cell.
+  For Toffoli, click two control cells and then the target. All cells must be
+  in the first control's column. Escape cancels without changing the circuit.
+- Dragging CNOT or Toffoli retains the adjacent default layout; use
+  **Change target** to move the target.
 - Gate semantics and OpenQASM argument order follow Qiskit:
   `cx control,target` and `ccx control1,control2,target`.
 - Each qubit may contain at most one Measurement.
@@ -216,6 +232,12 @@ After a successful circuit mutation, an existing simulation result remains
 visible but becomes stale. A successful Run replaces the retained result and
 makes it current. A failed Run leaves the previous result and its status
 unchanged.
+
+**Step Run** performs the same synchronous simulation, selects the initial
+snapshot, and enables Previous / Next navigation through the initial state and
+the state after each occupied column. Browsing stored snapshots does not invoke
+the simulator again. Snapshots contain probabilities and reduced Bloch vectors;
+the full statevector remains available on the final `SimulationResult`.
 
 ## Session Files
 
@@ -242,13 +264,19 @@ Example:
 Loading is strict: malformed files, unknown fields, non-integer values, and
 unsupported schema versions are rejected without changing the current circuit.
 
-Importing OpenQASM creates a new **unsaved** session (no file path, Save status
-`Dirty`); a `.qasm` file never becomes the session file. New, Open, Import, and
-Exit prompt with `Save` / `Don't Save` / `Cancel` when there are unsaved
-changes.
+Each editor tab owns an independent circuit session, including its save state,
+simulation result, and undo/redo history. New, Open, Import, and Examples add
+sessions in new tabs, leaving existing tabs open. Importing OpenQASM creates a
+new **unsaved** session (no file path, Save status `Dirty`); a `.qasm` file
+never becomes the session file. Closing a dirty tab or exiting with unsaved
+sessions offers `Save` / `Don't Save` / `Cancel` for the affected session.
 
 The exact schema is documented in
 [`docs/qcs-format.md`](docs/qcs-format.md).
+
+The headless `EditorSession` owns one tab's circuit, file path, saved baseline,
+undo/redo history, result, trace, selected snapshot, and statuses.
+`libqsim/README.md` documents its public API and snapshot contract.
 
 ## OpenQASM 2.0
 

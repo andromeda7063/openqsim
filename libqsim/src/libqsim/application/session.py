@@ -9,23 +9,23 @@ from libqsim.application.history import History
 from libqsim.application.operations import OperationResult
 from libqsim.domain.models import Circuit
 from libqsim.domain.validation import validate
+from libqsim.examples import CircuitExample
 from libqsim.persistence.qcs import QcsError, read, write
 from libqsim.qasm.exporter import export_text
 from libqsim.qasm.importer import QasmError, import_text
-from libqsim.simulation.engine import (
-    InvalidCircuitError,
-    SimulationError,
+from libqsim.simulation.engine import InvalidCircuitError, SimulationError, simulate_with_trace
+from libqsim.simulation.results import (
+    SimulationResult,
+    SimulationSnapshot,
+    snapshot_from_statevector,
 )
-from libqsim.simulation.engine import (
-    simulate as default_simulate,
-)
-from libqsim.simulation.results import SimulationResult
 
 __all__ = [
     "EditorSession",
     "IoOutcome",
     "RunOutcome",
     "SaveStatus",
+    "SimulationSnapshot",
     "SimulationStatus",
 ]
 
@@ -70,6 +70,9 @@ class EditorSession:
         self._baseline: Circuit | None = self._circuit
         self._file_path: Path | None = None
         self._simulation_result: SimulationResult | None = None
+        self._simulation_trace: tuple[SimulationSnapshot, ...] = ()
+        self._selected_step = 0
+        self._step_navigation_active = False
         self._simulation_status: SimulationStatus = SimulationStatus.NONE
         self._history: History = History()
         self._subscribers: list[Callable[[], None]] = []
@@ -107,6 +110,36 @@ class EditorSession:
     def simulation_result(self) -> SimulationResult | None:
         """The currently retained simulation result, if any."""
         return self._simulation_result
+
+    @property
+    def simulation_trace(self) -> tuple[SimulationSnapshot, ...]:
+        """Snapshots from the last successful Run."""
+        return self._simulation_trace
+
+    @property
+    def selected_step(self) -> int:
+        """Index of the currently displayed snapshot."""
+        return self._selected_step
+
+    @property
+    def step_navigation_active(self) -> bool:
+        """Whether the retained trace was opened through Step Run."""
+        return self._step_navigation_active
+
+    @property
+    def selected_snapshot(self) -> SimulationSnapshot | None:
+        """Currently selected snapshot, if a trace is retained."""
+        if not self._simulation_trace:
+            return None
+        return self._simulation_trace[self._selected_step]
+
+    def select_step(self, step: int) -> bool:
+        """Select a stored snapshot without changing simulation status."""
+        if not 0 <= step < len(self._simulation_trace) or step == self._selected_step:
+            return False
+        self._selected_step = step
+        self._notify()
+        return True
 
     @property
     def can_undo(self) -> bool:
@@ -159,24 +192,33 @@ class EditorSession:
     def run(
         self,
         simulate_fn: Callable[[Circuit], SimulationResult] | None = None,
+        *,
+        step_mode: bool = False,
     ) -> RunOutcome:
         """Validate and simulate the current circuit synchronously.
 
         Validates first; if invalid, simulation is not invoked.
-        On success, replaces the simulation result and sets SimulationStatus to CURRENT.
+        On success, replaces the result and selects the final snapshot for Run,
+        or the initial snapshot for Step Run.
         On failure, leaves existing result and simulation status unchanged.
         """
-        sim = simulate_fn if simulate_fn is not None else default_simulate
         errors = validate(self._circuit)
         if errors:
             return RunOutcome(ok=False, messages=tuple(e.message for e in errors))
 
         try:
-            res = sim(self._circuit)
+            if simulate_fn is None:
+                res, trace = simulate_with_trace(self._circuit)
+            else:
+                res = simulate_fn(self._circuit)
+                trace = (snapshot_from_statevector(res.num_qubits, None, res.statevector),)
         except (InvalidCircuitError, SimulationError) as exc:
             return RunOutcome(ok=False, messages=(str(exc),))
 
         self._simulation_result = res
+        self._simulation_trace = trace
+        self._selected_step = 0 if step_mode else len(trace) - 1
+        self._step_navigation_active = step_mode
         self._simulation_status = SimulationStatus.CURRENT
         self._notify()
         return RunOutcome(ok=True)
@@ -187,6 +229,9 @@ class EditorSession:
         self._baseline = self._circuit
         self._file_path = None
         self._simulation_result = None
+        self._simulation_trace = ()
+        self._selected_step = 0
+        self._step_navigation_active = False
         self._simulation_status = SimulationStatus.NONE
         self._history.clear()
         self._notify()
@@ -197,6 +242,9 @@ class EditorSession:
         self._baseline = circuit
         self._file_path = path
         self._simulation_result = None
+        self._simulation_trace = ()
+        self._selected_step = 0
+        self._step_navigation_active = False
         self._simulation_status = SimulationStatus.NONE
         self._history.clear()
         self._notify()
@@ -207,9 +255,22 @@ class EditorSession:
         self._baseline = None
         self._file_path = None
         self._simulation_result = None
+        self._simulation_trace = ()
+        self._selected_step = 0
+        self._step_navigation_active = False
         self._simulation_status = SimulationStatus.NONE
         self._history.clear()
         self._notify()
+
+    def load_example(self, example: CircuitExample) -> IoOutcome:
+        """Replace this session with a validated example as an unsaved session."""
+        errors = validate(example.circuit)
+        if errors:
+            return IoOutcome(
+                False, "Example circuit is invalid: " + "; ".join(e.message for e in errors)
+            )
+        self.establish_imported(example.circuit)
+        return IoOutcome(True)
 
     def mark_saved(self, path: Path | None = None) -> None:
         """Establish the current circuit as the clean baseline and optionally update file path."""
@@ -253,6 +314,8 @@ class EditorSession:
             text = p.read_text(encoding="utf-8")
         except FileNotFoundError:
             return IoOutcome(ok=False, message=f"File not found: '{p.name}'")
+        except UnicodeDecodeError:
+            return IoOutcome(ok=False, message=f"Invalid UTF-8 in OpenQASM file '{p.name}'")
         except OSError as exc:
             msg = exc.strerror if exc.strerror else str(exc)
             return IoOutcome(ok=False, message=f"Failed to read file '{p.name}': {msg}")

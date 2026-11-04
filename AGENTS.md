@@ -19,7 +19,7 @@ exact, noiseless statevector simulation with Qiskit Aer.
 | [`docs/quick-start.md`](docs/quick-start.md) | User walkthrough (Bell state) |
 
 - Read the relevant requirements before changing product behavior.
-- Lifecycle rules **LC-1 to LC-17** (requirements §6.5) govern application
+- Lifecycle rules **LC-1 to LC-18** (requirements §6.5) govern application
   state. If another section restates them differently, §6.5 wins.
 - Never edit `docs/requirements.md` to make the implementation look compliant.
   If a requirement looks wrong or ambiguous, stop and report it.
@@ -125,7 +125,8 @@ Rules:
 - Gates execute in increasing column order.
 - At most one gate per wire per column. Multi-qubit gates occupy every wire of
   their targets and controls.
-- **CNOT and Toffoli** occupy contiguous wires in one column. Exactly one
+- **CNOT and Toffoli** use distinct operand wires in one column, including
+  nonadjacent wires. Crossed intermediate wires are not operands. Exactly one
   occupied wire is the target and the rest are controls. **The target may be any
   occupied wire.** Gate semantics follow Qiskit.
 - Each qubit has at most one Measurement, and it must be the final operation on
@@ -165,10 +166,12 @@ Change target, and destructive resize.
 - **Move validation** is evaluated on the resulting arrangement: remove the
   selected gates from their original cells first, so a selection may move onto
   cells it vacates but never onto unselected gates.
-- Multi-qubit gates are atomic: controls, targets, relative wire positions, and
-  contiguity move and copy together. They are never partially selected.
+- Multi-qubit gates are atomic: controls, targets, and relative wire positions
+  move and copy together. They are never partially selected.
 - A dropped CNOT/Toffoli starts at the dropped wire (its lowest-indexed wire)
   with controls on the upper wires and the target on the bottom wire.
+  Clicking CNOT/Toffoli in the palette starts control-first placement on any
+  distinct qubits in the same column; Escape cancels.
   **Change target** swaps CNOT roles or cycles the Toffoli target; each use is
   one undoable mutation.
 - Paste: the clicked cell is the top-left anchor; Ctrl+V uses the most recently
@@ -190,8 +193,8 @@ Change target, and destructive resize.
 Save status (`Clean` | `Dirty`) and Simulation status (`None` | `Current` |
 `Stale`) are independent.
 
-The app edits a single **`.qcs` session**: a circuit, an optional file path, and
-an optional saved baseline. A session with no baseline is always `Dirty`.
+Each editor tab owns an independent **`.qcs` session**: a circuit, an optional
+file path, and an optional saved baseline. A session with no baseline is always `Dirty`.
 
 - **Startup:** empty 2-qubit circuit, baseline = that circuit, Save=`Clean`,
   Simulation=`None`.
@@ -202,16 +205,23 @@ an optional saved baseline. A session with no baseline is always `Dirty`.
   report the error.
 - **Save / Save As:** establish the current circuit as the clean baseline. Save
   with no file path opens the file-save dialog.
-- **New / Load/Open (success):** circuit becomes the clean baseline,
-  Simulation=`None`, history cleared.
-- **Import OpenQASM (success):** replaces the session with a **new unsaved
+- **New / Load/Open (success):** opens a new clean tab with Simulation=`None`
+  and empty history. Opening an already-open `.qcs` path selects its existing
+  tab. Save As cannot use a path owned by another open tab.
+- **Import OpenQASM (success):** opens a new tab with a **new unsaved
   session**: no file path, no baseline, Save=`Dirty`, Simulation=`None`, history
   cleared. A `.qasm` file never becomes the session file.
+- **Load Example (success):** opens a new unsaved tab without simulation or
+  history and sets Save=`Dirty` (LC-18).
 - **Failed Load/Open or Import:** the complete prior state is unchanged.
-- **Dirty New, Load/Open, Import, or Exit** offers exactly `Save`,
-  `Don't Save`, `Cancel`. `Save` failing aborts the operation. `Cancel` changes
-  nothing. If the operation then fails after `Don't Save`, nothing is
-  discarded.
+- **Dirty tab close or Exit** offers exactly `Save`, `Don't Save`, `Cancel`
+  for each affected dirty session. Failed Save or Cancel aborts closing. Exit
+  keeps all tabs open until every prompt succeeds; earlier successful saves
+  remain saved if a later prompt cancels. Closing the last tab creates a clean
+  empty two-qubit tab.
+- New, Open, file Import, and Examples preserve existing tabs without prompting.
+  **Apply to Circuit** replaces the active session and uses the dirty-session
+  guard. Headless session methods still operate on one session.
 
 ## Validation
 
@@ -223,7 +233,7 @@ Validation must be callable without the GUI and returns a list of errors
 - duplicate qubit references;
 - wire/column collisions;
 - Measurement rules;
-- CNOT/Toffoli contiguity and exactly one target.
+- CNOT/Toffoli distinct operands and exactly one target.
 
 Errors identify the offending placement in plain language and never expose raw
 Python exceptions or Qiskit stack traces. A failed validation never modifies
@@ -236,6 +246,13 @@ simulation API itself also validates and refuses invalid circuits.
 - The API is callable without the GUI and returns the full statevector,
   probabilities of all basis states, and one reduced Bloch vector per qubit.
 - Run only when the user activates Run. Never re-run automatically.
+- Step Run also simulates only on user activation. It retains an initial
+  snapshot and one snapshot after each occupied column, selects the initial
+  state, and enables Previous/Next navigation. Run selects the final snapshot.
+- Browsing retained snapshots does not invoke the simulator and does not change
+  Save status. A successful Run or Step Run replaces the retained result and
+  trace; failed simulation preserves the previous result, trace, selected step,
+  navigation mode, and Simulation status.
 - Execute in increasing column order. Strip Measurement before simulating; it
   does not collapse the state.
 - Run is synchronous on the GUI thread for this release.
@@ -267,7 +284,7 @@ Implement only the subset in [`docs/qasm-support.md`](docs/qasm-support.md).
   With any `measure`, the classical register is exactly `c[n]` and maps
   `q[i] -> c[i]`.
 - Operands are explicit `q[i]`. Reject whole-register operands (`h q;`),
-  repeated or out-of-range operands, and non-contiguous `cx`/`ccx` operands.
+  repeated or out-of-range operands. Nonadjacent `cx`/`ccx` operands are valid.
 - **Argument order is Qiskit's: controls first, target last.** On import `ccx`
   controls may come in either order and are stored ascending; on export,
   controls are written ascending, then the target.
@@ -328,7 +345,7 @@ QT_QPA_PLATFORM=offscreen uv run pytest qsim-gui/tests
 ## Testing
 
 - Prefer non-GUI tests for domain, validation, session, simulation, QCS, and
-  QASM. The session state-transition tests (LC-1 to LC-17) must run without
+  QASM. The session state-transition tests (LC-1 to LC-18) must run without
   constructing Qt objects.
 - Reference cases (see requirements §17): startup state; empty 1-qubit circuit;
   X; Y; H; H then H; Bell state (H on the control, then CNOT); Z; S and T;
@@ -338,7 +355,8 @@ QT_QPA_PLATFORM=offscreen uv run pytest qsim-gui/tests
   undo/redo and baseline equality; save/load round trip; QCS strictness and
   canonical order; QASM ordering, argument order, limits, and invalid operands;
   Import marks the session `Dirty`; failed Run keeps status; stale/current
-  simulation state.
+  simulation state; Step Run trace snapshots and navigation; Load Example
+  lifecycle behavior (LC-18).
 - Test failure paths as carefully as success paths.
 - Do not claim tests passed unless you ran them.
 

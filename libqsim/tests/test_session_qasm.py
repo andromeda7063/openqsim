@@ -67,6 +67,31 @@ def test_session_import_qasm_failure_preserves_state(tmp_path: Path) -> None:
     assert session.file_path is None
 
 
+@pytest.mark.req("LC-11", "NFR-3.1", "NFR-3.5")
+def test_session_import_invalid_utf8_preserves_complete_state(tmp_path: Path) -> None:
+    session = EditorSession()
+    session.apply(place_gate(session.circuit, GateType.H, 0, 0))
+    session.run()
+    path = tmp_path / "invalid.qasm"
+    path.write_bytes(b"OPENQASM \xff")
+
+    prior_circuit = session.circuit
+    prior_baseline = session.baseline
+    prior_path = session.file_path
+    prior_result = session.simulation_result
+    undo_before = session.can_undo
+    outcome = session.import_qasm(path)
+
+    assert not outcome.ok
+    assert "UTF-8" in outcome.message
+    assert session.circuit == prior_circuit
+    assert session.baseline == prior_baseline
+    assert session.file_path == prior_path
+    assert session.simulation_result is prior_result
+    assert session.simulation_status == SimulationStatus.CURRENT
+    assert session.can_undo == undo_before
+
+
 @pytest.mark.req("FR-6.12", "FR-1.14")
 def test_session_export_qasm_preserves_statuses_and_history(tmp_path: Path) -> None:
     session = EditorSession()

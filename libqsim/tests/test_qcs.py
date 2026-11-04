@@ -250,3 +250,18 @@ def test_qcs_atomic_file_operations(tmp_path: Path) -> None:
         assert read(ro_file) == c
     finally:
         os.chmod(ro_dir, 0o755)
+
+
+@pytest.mark.req("FR-5.8", "NFR-3.1")
+def test_qcs_oversized_integer_is_a_format_error() -> None:
+    source = '{"schema_version":"1.0","num_qubits":' + ("9" * 5000) + ',"gates":[]}'
+    with pytest.raises(QcsError, match="integer value is too large"):
+        loads(source)
+
+
+@pytest.mark.req("NFR-3.1")
+def test_qcs_read_invalid_utf8_is_a_format_error(tmp_path: Path) -> None:
+    path = tmp_path / "invalid-encoding.qcs"
+    path.write_bytes(b"{\xff}")
+    with pytest.raises(QcsError, match="Invalid UTF-8"):
+        read(path)

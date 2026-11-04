@@ -8,6 +8,14 @@ export.
 OpenQASM is the supported interchange format. Qiskit Python source code is not
 imported or exported.
 
+The main window includes an editable OpenQASM 2.0 panel. It shows the
+canonical export of the current circuit. Text edits are checked with Qiskit's
+`qiskit.qasm2` parser; the OpenQSim importer then checks the application's
+supported subset and circuit rules. Syntax-valid programs outside that subset
+are reported as unsupported and cannot be applied. Use **Apply to Circuit**
+to replace the current circuit from valid text. Until that action, editor
+changes do not modify the circuit.
+
 ## Supported Header
 
 The importer accepts:
@@ -58,8 +66,8 @@ Argument order follows OpenQASM 2.0 and Qiskit: controls first, target last.
 
 The circuit model convention is:
 
-- CNOT occupies two contiguous qubit wires;
-- Toffoli occupies three contiguous qubit wires;
+- CNOT uses two distinct qubit wires, which may be nonadjacent;
+- Toffoli uses three distinct qubit wires, which may be nonadjacent;
 - exactly one occupied wire is the target and may be any of them; the other
   occupied wires are controls;
 - all operands are explicit single-qubit references such as `q[i]`.
@@ -89,10 +97,12 @@ Therefore exact editor column positions are determined by QASM statement
 order.
 
 The application always edits a `.qcs` session, never a raw `.qasm` file. A
-successful import replaces the current session with a new unsaved `.qcs`
-session: no file path, Save status `Dirty`, no simulation result, and empty
-undo/redo history. If Save status is `Dirty` before the import, the user is
-first offered `Save`, `Don't Save`, and `Cancel`.
+successful file import opens a new tab with an unsaved `.qcs` session: no
+file path, Save status `Dirty`, no simulation result, and empty undo/redo
+history. Existing tabs are preserved without prompting. Applying text via
+**Apply to Circuit** replaces the active tab's session and offers `Save`,
+`Don't Save`, and `Cancel` when that session is dirty. Closing dirty tabs or
+exiting also uses the save prompt.
 
 The importer must reject unsupported or invalid constructs instead of
 silently ignoring them.
@@ -114,7 +124,7 @@ multiple quantum-register declarations
 unsupported classical operations
 unsupported gate arguments
 whole-register operands (for example `h q;`)
-repeated, out-of-range, or non-contiguous cx/ccx operands
+repeated or out-of-range cx/ccx operands
 a quantum register not named q
 missing include "qelib1.inc"
 more than 10 qubits

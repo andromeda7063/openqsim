@@ -12,6 +12,9 @@ from libqsim.application.operations import (
     paste,
 )
 from libqsim.application.session import SaveStatus
+from libqsim.domain.models import GatePlacement
+from libqsim.examples import CircuitExample
+from libqsim.qasm.importer import QasmError, import_text
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QWidget
 
@@ -34,7 +37,14 @@ class CommandActions:
         self._adapter = adapter
         self._ui = ui
         self._selection_controller: SelectionController | None = None
+        self._unsubscribe_selection: Callable[[], None] | None = None
+        self.on_new_document: Callable[[], bool] | None = None
+        self.on_open_document: Callable[[Path | str | None], bool] | None = None
+        self.on_import_document: Callable[[Path | str | None], bool] | None = None
+        self.on_example_document: Callable[[CircuitExample], bool] | None = None
+        self.can_save_path: Callable[[Path], bool] | None = None
         self._clipboard: Clipboard | None = None
+        self.on_paste_applied: Callable[[tuple[GatePlacement, ...]], None] | None = None
 
         # Callbacks for image export
         self.on_export_circuit_image: Callable[[Path | str | None], bool] | None = None
@@ -135,6 +145,9 @@ class CommandActions:
         self.action_run.setEnabled(True)
         self.action_run.triggered.connect(self._handle_run)
 
+        self.action_step_run = QAction("Step Run", parent)
+        self.action_step_run.triggered.connect(self._handle_step_run)
+
         # Connect adapter changes to action update
         self._adapter.changed.connect(self.update_actions)
 
@@ -150,8 +163,21 @@ class CommandActions:
 
     def set_selection_controller(self, controller: SelectionController) -> None:
         """Bind a selection controller and listen to selection changes."""
+        if self._unsubscribe_selection is not None:
+            self._unsubscribe_selection()
         self._selection_controller = controller
-        self._selection_controller.subscribe(self.update_actions)
+        self._unsubscribe_selection = controller.subscribe(self.update_actions)
+        self.update_actions()
+
+    def set_context(self, adapter: SessionAdapter, controller: SelectionController) -> None:
+        """Bind shared actions to the currently visible document."""
+        try:
+            self._adapter.changed.disconnect(self.update_actions)
+        except RuntimeError:
+            pass
+        self._adapter = adapter
+        self._adapter.changed.connect(self.update_actions)
+        self.set_selection_controller(controller)
         self.update_actions()
 
     def update_actions(self) -> None:
@@ -159,6 +185,7 @@ class CommandActions:
         self.action_undo.setEnabled(self._adapter.can_undo)
         self.action_redo.setEnabled(self._adapter.can_redo)
         self.action_run.setEnabled(True)
+        self.action_step_run.setEnabled(True)
 
         has_gates = len(self._adapter.circuit.placements) > 0
         self.action_select_all.setEnabled(has_gates)
@@ -206,6 +233,8 @@ class CommandActions:
         )
         if res.status == "applied":
             self._adapter.apply(res)
+            if self.on_paste_applied is not None:
+                self.on_paste_applied(res.touched)
         elif res.status == "rejected":
             self._ui.show_error("Paste Error", "\n".join(res.messages))
 
@@ -216,7 +245,13 @@ class CommandActions:
         self._adapter.redo()
 
     def _handle_run(self) -> None:
-        outcome = self._adapter.run()
+        self._run(step_mode=False)
+
+    def _handle_step_run(self) -> None:
+        self._run(step_mode=True)
+
+    def _run(self, *, step_mode: bool) -> None:
+        outcome = self._adapter.run(step_mode=step_mode)
         if not outcome.ok:
             error_text = (
                 "\n".join(outcome.messages) if outcome.messages else "Simulation execution failed."
@@ -271,6 +306,8 @@ class CommandActions:
 
     def handle_new(self) -> bool:
         """Create a new circuit, prompting if session is dirty."""
+        if self.on_new_document is not None:
+            return self.on_new_document()
         success = False
 
         def action() -> bool:
@@ -290,8 +327,35 @@ class CommandActions:
         guarded_ok = run_guarded(self._adapter.session, choice, self.handle_save, action)
         return guarded_ok and success
 
+    def handle_load_example(self, example: CircuitExample) -> bool:
+        """Load a built-in example as a new unsaved session."""
+        if self.on_example_document is not None:
+            return self.on_example_document(example)
+        success = False
+
+        def action() -> bool:
+            nonlocal success
+            outcome = self._adapter.session.load_example(example)
+            if not outcome.ok:
+                self._ui.show_error("Load Example Error", outcome.message)
+                return False
+            if self._selection_controller is not None:
+                self._selection_controller.clear_selection()
+            success = True
+            return True
+
+        choice = None
+        if self._adapter.save_status == SaveStatus.DIRTY:
+            choice = self._ui.prompt_save_changes(
+                "Unsaved Changes", "Save changes before loading an example?"
+            )
+        guarded_ok = run_guarded(self._adapter.session, choice, self.handle_save, action)
+        return guarded_ok and success
+
     def handle_open(self, path: Path | str | None = None) -> bool:
         """Open a .qcs file, prompting if session is dirty."""
+        if self.on_open_document is not None:
+            return self.on_open_document(path)
         success = False
 
         def action() -> bool:
@@ -346,6 +410,9 @@ class CommandActions:
         )
         if target_path is None:
             return False
+        if self.can_save_path is not None and not self.can_save_path(target_path):
+            self._ui.show_error("Save Error", "That circuit file is already open in another tab.")
+            return False
         outcome = self._adapter.session.save_as(target_path)
         if not outcome.ok:
             self._ui.show_error("Save Error", outcome.message)
@@ -354,6 +421,8 @@ class CommandActions:
 
     def handle_import_qasm(self, path: Path | str | None = None) -> bool:
         """Import OpenQASM 2.0 file, prompting if session is dirty."""
+        if self.on_import_document is not None:
+            return self.on_import_document(path)
         success = False
 
         def action() -> bool:
@@ -384,6 +453,28 @@ class CommandActions:
             )
         guarded_ok = run_guarded(self._adapter.session, choice, self.handle_save, action)
         return guarded_ok and success
+
+    def handle_apply_qasm(self, source: str) -> bool:
+        """Apply valid OpenQASM text, prompting before discarding a dirty session."""
+        try:
+            circuit = import_text(source)
+        except QasmError as exc:
+            self._ui.show_error("Import Error", str(exc))
+            return False
+
+        def action() -> bool:
+            self._adapter.session.establish_imported(circuit)
+            if self._selection_controller is not None:
+                self._selection_controller.clear_selection()
+            return True
+
+        choice = None
+        if self._adapter.save_status == SaveStatus.DIRTY:
+            choice = self._ui.prompt_save_changes(
+                "Unsaved Changes",
+                "Save changes before applying OpenQASM?",
+            )
+        return run_guarded(self._adapter.session, choice, self.handle_save, action)
 
     def handle_export_qasm(self, path: Path | str | None = None) -> bool:
         """Export circuit to OpenQASM 2.0 file."""

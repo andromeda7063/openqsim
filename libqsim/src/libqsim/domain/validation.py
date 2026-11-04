@@ -103,7 +103,6 @@ def validate(circuit: Circuit) -> list[ValidationError]:
 
         # Arity check
         expected_arity = GATE_ARITY.get(p.gate_type)
-        has_valid_arity = False
         if expected_arity is not None:
             exp_targets, exp_controls = expected_arity
             if len(p.targets) != exp_targets or len(p.controls) != exp_controls:
@@ -118,8 +117,6 @@ def validate(circuit: Circuit) -> list[ValidationError]:
                         placement=p,
                     )
                 )
-            else:
-                has_valid_arity = True
         else:
             errors.append(
                 ValidationError(
@@ -142,30 +139,6 @@ def validate(circuit: Circuit) -> list[ValidationError]:
                     placement=p,
                 )
             )
-
-        # Contiguity check for CNOT and Toffoli
-        # Cascade rule: do NOT emit contiguity error if placement is out-of-range,
-        # has wrong arity, or contains duplicate qubits.
-        if (
-            p.gate_type in (GateType.CNOT, GateType.Toffoli)
-            and not is_out_of_range
-            and has_valid_arity
-            and not has_duplicate_qubits
-        ):
-            occupied = p.occupied_qubits
-            if occupied:
-                is_contiguous = (max(occupied) - min(occupied)) == (len(occupied) - 1)
-                if not is_contiguous:
-                    errors.append(
-                        ValidationError(
-                            code=ValidationErrorCode.NON_CONTIGUOUS_QUBITS,
-                            message=(
-                                f"Multi-qubit gate {p.gate_type} at column {p.column} must occupy "
-                                f"contiguous qubit wires, but occupies wires {occupied}."
-                            ),
-                            placement=p,
-                        )
-                    )
 
     # 3. Wire/column collision checks (multi-placement relational)
     # Cascade rule: out-of-range placements are excluded from collision checks.

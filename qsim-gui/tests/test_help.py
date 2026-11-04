@@ -57,6 +57,9 @@ def test_each_help_page_opens_and_contains_title(qapp: QApplication) -> None:
 
         text = win.browser.toPlainText()
         assert expected_text in text, f"Expected '{expected_text}' in page '{key}' text"
+        if key == "about":
+            assert "MIT License" in text
+            assert "Educational and prototyping desktop software" not in text
         win.close()
 
 
@@ -107,6 +110,8 @@ def test_palette_and_results_explanations_exist(qapp: QApplication) -> None:
     text_blob = " ".join(labels)
     assert "Bloch" in text_blob
     assert "Histogram" in text_blob or "Probabilities" in text_blob
+    assert "Left-drag inside a sphere" in text_blob
+    assert "Reset View" in text_blob
 
 
 @pytest.mark.req("NFR-4.1")

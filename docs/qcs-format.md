@@ -104,9 +104,9 @@ Gate type names are case-sensitive.
 | `CNOT` | exactly 1 | exactly 1 |
 | `Toffoli` | exactly 1 | exactly 2 |
 
-For `CNOT` and `Toffoli`, the target may be any wire of the contiguous block
-formed by the target and control wires. Example Toffoli with the target on the
-middle wire:
+For `CNOT` and `Toffoli`, the target and control wires must be distinct and may be
+nonadjacent. Intermediate wires crossed by the connector are not operands.
+Example Toffoli with the target on the middle wire:
 
 ```json
 {
@@ -128,7 +128,7 @@ These include:
 - correct gate arity;
 - no duplicate qubit references;
 - no wire/column collisions;
-- valid CNOT/Toffoli structure (contiguous wires, exactly one target);
+- valid CNOT/Toffoli structure (distinct operands, exactly one target);
 - at most one Measurement per qubit;
 - Measurement must be final on its qubit.
 

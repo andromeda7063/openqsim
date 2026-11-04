@@ -14,7 +14,9 @@ require network access.
 
 This file is the implementation requirements baseline. It is
 self-contained and does not depend on a private SRS being present in the
-public repository.
+public repository. The v1.0 baseline is preserved in
+[`docs/archive/requirements-v1.0.md`](archive/requirements-v1.0.md); this file
+contains the active v1.2 release requirements, including v1.1 features.
 
 ## 2. Scope
 
@@ -36,7 +38,14 @@ Open QSim shall provide:
 10. Local `.qcs` JSON session files.
 11. OpenQASM 2.0 import and export for the explicitly supported subset.
 12. A non-GUI simulation API suitable for automated testing.
-13. Local user documentation and gate tooltips.
+13. A compact symbolic gate palette with tooltips.
+14. An editable OpenQASM 2.0 view synchronized with the circuit, with syntax
+    checking and explicit application of valid supported programs.
+15. Local user documentation and gate tooltips.
+16. Flat dark and dark-purple application themes, configurable from a
+    Preferences window and retained between launches.
+17. A fixed, offline library of five editable example circuits.
+18. Independent circuit editor tabs with per-tab session state.
 
 The 50-column editor limit is release-specific. The canvas may scroll within
 the release; a future revision may remove the finite 50-column limit
@@ -166,7 +175,9 @@ resolution of 1920x1080 (see NFR-2.7).
     and controls.
 -   A placement that overlaps another gate on any occupied wire and
     column is invalid.
--   CNOT and Toffoli shall occupy contiguous qubit wires in one column.
+-   CNOT and Toffoli shall use distinct operand qubits in one column.
+    Operands may be nonadjacent; intermediate wires crossed by a connector
+    are not operands and remain available to other gates.
 -   For CNOT, one occupied wire is the target and the other is the
     control. Either wire may be the target.
 -   For Toffoli, one of the three occupied wires is the target and the
@@ -254,6 +265,12 @@ Measurement has deliberately simplified semantics in this release:
                           standard error mechanism shall report the
                           reason.
 
+                          A release within the canvas widget but outside a
+                          valid grid cell is a rejected placement and shall
+                          report a boundary error; a drag cancelled or
+                          released outside the canvas widget is not an
+                          attempted placement.
+
   FR-1.6                  The system shall allow the user to delete  High
                           selected gate placements.
 
@@ -271,7 +288,7 @@ Measurement has deliberately simplified semantics in this release:
 
   FR-1.9                  Multi-qubit gates shall be atomic editor   High
                           objects. Their controls, targets, relative
-                          wire positions, and contiguous-wire
+                          wire positions, and target/control
                           arrangement shall always move and copy
                           together.
 
@@ -289,15 +306,16 @@ Measurement has deliberately simplified semantics in this release:
   FR-1.13                 Each successful circuit mutation shall    High
                           create exactly one undo-history entry.
 
-  FR-1.14                 Run, Save, Save As, Load/Open, Import,    High
-                          Export, selection changes, and other
+  FR-1.14                 Run, Save, Save As, Load/Open, Load       High
+                          Example, Import, Export, selection changes, and other
                           non-mutating UI operations shall not create
                           undo-history entries.
 
-  FR-1.15                 A successful New, Load/Open, or Import     High
-                          operation shall clear both undo and redo
-                          history. A failed operation shall not clear
-                          history.
+  FR-1.15                 A successful New, Load/Open, Load       High
+                          Example, or Import
+                          operation shall start a new tab with empty
+                          undo and redo history, preserving existing
+                          tabs. A failed operation shall not clear history.
   -----------------------------------------------------------------------
 
 ### 6.2 Qubit resizing
@@ -445,7 +463,7 @@ Measurement has deliberately simplified semantics in this release:
 
 The application shall track two independent statuses.
 
-The application edits a single `.qcs` session consisting of a circuit, an
+Each editor tab owns an independent `.qcs` session consisting of a circuit, an
 optional current file path, and an optional saved baseline. A session that has
 no saved baseline is always `Dirty`.
 
@@ -460,9 +478,13 @@ no saved baseline is always `Dirty`.
 
 - `None` — there is no successful simulation result currently retained.
 - `Current` — the retained simulation result was produced from the current
-  circuit definition by the most recent successful Run.
+  circuit definition by the most recent successful Run or Step Run.
 - `Stale` — a retained simulation result exists, but it was produced from
   an earlier circuit definition.
+
+The retained result includes an in-memory trace with an initial-state
+snapshot and one snapshot after each occupied circuit column. The selected
+step is preserved when the trace becomes stale and remains browsable.
 
 The following lifecycle rules are normative. Sections 5.4, 16, 18, and 21
 restate some of them for convenience; if a restatement conflicts with this
@@ -475,66 +497,94 @@ file path) and Simulation status `None`.
 **LC-2.** After every successful circuit mutation, Save status shall be
 recalculated against the saved baseline: it is `Clean` when the current
 circuit equals the baseline and `Dirty` otherwise. If a retained simulation
-result exists, the mutation shall change Simulation status to `Stale`;
-otherwise Simulation status remains `None`. An operation that leaves the
+result exists, the mutation shall change Simulation status to `Stale` while
+retaining its trace and selected step; otherwise Simulation status remains
+`None`. An operation that leaves the
 circuit definition unchanged is not a successful mutation (see FR-1.45).
 
 **LC-3.** Undo and Redo update the circuit and recalculate Save status by
 comparing the resulting circuit definition with the saved baseline.
 
 **LC-4.** Undo and Redo make Simulation status `Stale` when a retained result
-exists; they do not restore historical simulation results. Undo and Redo do
-not create additional undo-history entries; they move the existing history
-position.
+exists; they retain the trace and selected step and do not restore historical
+simulation results. Undo and Redo do not create additional undo-history
+entries; they move the existing history position.
 
 **LC-5.** After Undo, a new successful mutation clears the redo history.
 
 **LC-6.** Save and Save As write the current circuit and establish that exact
 circuit definition as the new `Clean` baseline after a successful save.
 
-**LC-7.** Run does not change Save status. A successful Run replaces the
-retained simulation result and sets Simulation status to `Current`.
+**LC-7.** Run and Step Run do not change Save status. Either successful action
+replaces the retained simulation result and trace and sets Simulation status
+to `Current`. Run selects the final snapshot; Step Run selects the initial
+state and enables trace navigation.
 
-**LC-8.** A failed Run leaves the previously retained result, and its
-Simulation status (`None`, `Current`, or `Stale`), unchanged. It reports the
-failure using the standard error mechanism.
+**LC-8.** A failed Run or Step Run leaves the previously retained result,
+trace, selected step, navigation mode, and Simulation status (`None`,
+`Current`, or `Stale`) unchanged. It reports the failure using the standard
+error mechanism.
 
-**LC-9.** New and successful Load/Open establish the resulting circuit as the
-`Clean` saved baseline (New has no file path; Load/Open sets the file path),
-clear simulation results so Simulation status becomes `None`, and clear both
-undo and redo history.
+**LC-9.** New and successful Load/Open open a new tab with its circuit as the
+`Clean` saved baseline (New has no file path; Load/Open sets the file path).
+The new tab starts with Simulation status `None`, no trace, and empty undo/redo
+history.
+Existing tabs remain unchanged. Opening an already-open canonical `.qcs` path
+selects its existing tab without reloading it.
 
-**LC-10.** A successful Import OpenQASM replaces the current session with a
+**LC-10.** A successful file Import OpenQASM opens a new tab containing a
 new unsaved `.qcs` session: the imported circuit, no file path, no saved
 baseline, and therefore Save status `Dirty`. It clears simulation results so
-Simulation status becomes `None` and clears both undo and redo history. The
-`.qasm` file never becomes the session file.
+Simulation status becomes `None`, clears trace navigation, and clears both
+undo and redo history. The
+`.qasm` file never becomes the session file. Existing tabs remain unchanged.
 
-**LC-11.** A failed Load/Open or Import OpenQASM operation leaves the current
+**LC-11.** A failed Load/Open, Import OpenQASM, or Load Example operation leaves the current
 circuit, Save status, Simulation status, and undo/redo history exactly
 unchanged, and reports the failure using the standard error mechanism.
 
-**LC-12.** When New, Load/Open, Import OpenQASM, or application Exit is
-requested while Save status is `Dirty`, the user shall receive exactly three
-choices: `Save`, `Don't Save`, and `Cancel`.
+**LC-12.** Closing a dirty tab or exiting with dirty sessions shall offer
+exactly `Save`, `Don't Save`, and `Cancel` for each affected dirty session.
+New, Load/Open, file Import OpenQASM, and Load Example preserve existing tabs
+and do not prompt to save them. Applying text with **Apply to Circuit** in the
+OpenQASM panel replaces the active tab's session and uses the same dirty-session
+guard. These rules also apply to callers replacing an existing headless session.
 
 **LC-13.** `Save` shall first perform a successful save. If the save fails,
-the requested New/Load/Import/Exit operation shall not proceed and the
-current state shall remain unchanged. If the save succeeds, the requested
+the requested close, exit, or session replacement shall not proceed and the
+current session shall remain unchanged. If the save succeeds, the requested
 operation shall then proceed.
 
-**LC-14.** `Don't Save` shall discard the unsaved changes and perform the
-requested operation. If the requested operation then fails, LC-11 applies and
-nothing is discarded.
+**LC-14.** `Don't Save` shall proceed with closing or replacing the session,
+or exiting, without saving it. If the requested operation then fails, LC-11
+applies and nothing is discarded. During exit, tabs remain open until all
+prompts succeed; cancelling a later prompt keeps all tabs open, while earlier
+successful saves remain saved.
 
-**LC-15.** `Cancel` shall perform no operation and shall leave the current
-application state unchanged.
+**LC-15.** `Cancel` shall abort the requested close, exit, or replacement
+without discarding sessions. During exit, the tab being prompted may become
+active and earlier successful saves remain saved.
 
 **LC-16.** Save on a circuit that has no file path shall open the file-save
 dialog.
 
 **LC-17.** A successful Save As shall establish the selected path as the
 current file path and establish the current circuit as the clean baseline.
+
+**LC-18.** A successful Load Example operation shall open a new tab with the
+selected circuit, no file path or saved baseline, Save status `Dirty`,
+Simulation status `None`, and empty undo/redo history. Existing tabs remain
+unchanged and do not prompt. A failed operation shall leave the complete prior
+state unchanged.
+
+Each tab retains its circuit, selection, QASM draft, history,
+simulation result, trace, and selected step when switching tabs. Commands and
+status indicators address the active tab. The clipboard is shared across tabs
+so gates can be copied from one circuit into another. Dirty tabs have bold labels and a
+dot on the close button; stale results give the tab a yellow label. Closing
+the last tab creates a clean empty two-qubit tab. Save As must reject a path
+already owned by another open tab. Headless `EditorSession` methods continue
+to operate on one session; the GUI creates a fresh session for each new tab.
 
 ### 6.6 Editing clarifications
 
@@ -580,6 +630,14 @@ current file path and establish the current circuit as the clean baseline.
                           bottom (highest-indexed) wire,
                           matching `cx q[w],q[w+1]` and
                           `ccx q[w],q[w+1],q[w+2]`.
+                          Clicking CNOT in the palette shall instead
+                          start control-first placement: click a control
+                          and then a distinct target in the same column.
+                          For Toffoli, click two distinct controls and
+                          then a distinct target. Operands may be
+                          nonadjacent. Show live role previews; Escape
+                          cancels without mutation. Commit only the
+                          complete valid gate as one undoable mutation.
 
   FR-1.50                 The editor shall provide a Change  High
                           target command for a selected
@@ -591,6 +649,70 @@ current file path and establish the current circuit as the clean baseline.
                           is rejected atomically if it
                           would violate any validation
                           rule.
+
+  FR-1.51                 The canvas shall fill its available viewport width  High
+                          without a horizontal scrollbar when the revealed
+                          grid fits in that width. It shall reveal through
+                          the highest occupied column and one subsequent
+                          empty column, unless the highest occupied column is
+                          49. During an active editing gesture it may
+                          temporarily reveal further columns. It shall never
+                          reveal a placement column beyond 49. After a
+                          gesture ends, it shall remove temporary columns
+                          that are no longer needed by the circuit or
+                          viewport.
+
+  FR-1.52                 During a palette-to-canvas drag over a revealed  High
+                          grid cell, the editor shall draw a translucent
+                          ghost of the gate that would be placed at that
+                          cell. The ghost shall use the same gate symbol and
+                          occupied-wire shape as a committed placement. It
+                          shall update when the candidate cell changes and
+                          disappear when the drag is dropped, leaves the
+                          canvas, or is cancelled. Drawing a ghost shall not
+                          change the circuit, statuses, selection, or
+                          undo/redo history.
+
+  FR-1.53                 A CNOT or Toffoli preview shall display a filled  High
+                          control dot at every proposed control wire and a
+                          circled-plus at the proposed target wire. A new
+                          palette drop shall preview the default control and
+                          target arrangement defined by FR-1.49. A move
+                          preview of an existing gate shall preserve and
+                          display that gate’s current control and target
+                          roles. The committed gate shall have exactly the
+                          roles shown immediately before a valid release.
+
+  FR-1.54                 During placement or movement over the canvas, the  High
+                          editor shall evaluate the complete candidate
+                          operation without committing it. It shall
+                          distinguish a valid candidate, a rejected
+                          candidate, and a zero-cell move. A rejected
+                          candidate shall show a concise plain-language
+                          reason and a visually distinct invalid cue. Preview
+                          evaluation shall not change the circuit, statuses,
+                          selection, clipboard, or undo/redo history. On
+                          release, the operation shall follow the normal
+                          atomic mutation and error rules.
+
+  FR-1.55                 While a palette drag, selected-gate move, or  High
+                          marquee is active, holding the pointer within 24
+                          pixels of a canvas viewport edge for at least 150
+                          ms shall scroll or reveal content in that direction
+                          by one grid cell every 120 ms, while the pointer
+                          remains in that band. Right-edge reveal shall stop
+                          at column 49. Scrolling shall stop when the gesture
+                          ends, is cancelled, or leaves the edge band.
+                          Scrolling alone shall not change circuit or session
+                          state.
+
+  FR-1.56                 After a successful move or paste, the canvas shall  Medium
+                          scroll so the complete resulting selection bounding
+                          rectangle is visible when it fits within the
+                          viewport. When it does not fit, the top-left
+                          occupied cell of the resulting selection shall be
+                          visible and the remaining cells shall be reachable
+                          by scrolling.
   -----------------------------------------------------------------------
 
 ## 7. Validation requirements
@@ -622,9 +744,9 @@ current file path and establish the current circuit as the clean baseline.
                           outside `0..49`.
 
   FR-2.8                  Validation shall reject CNOT and Toffoli  High
-                          placements whose occupied qubits are not
-                          contiguous or whose target/control
-                          arrangement does not follow Section 5.2.
+                          placements whose target/control arrangement
+                          does not follow Section 5.2; nonadjacent
+                          operands are valid.
 
   FR-2.9                  Validation shall return a list of         High
                           validation errors; an empty list means
@@ -664,15 +786,27 @@ current file path and establish the current circuit as the clean baseline.
   FR-3.4                  The system shall compute one reduced Bloch  High
                           vector for each qubit.
 
+  FR-3.13                 A successful Run or Step Run shall retain a   High
+                          display trace containing the initial all-zero
+                          state and one
+                          snapshot after every occupied circuit column.
+                          Each snapshot contains probabilities and Bloch
+                          vectors only and is not persisted.
+
+  FR-3.14                 Gates in one column shall be applied together  High
+                          before recording that column's snapshot. Empty
+                          columns create no snapshots; a circuit with no
+                          gates has only its initial snapshot.
+
   FR-3.5                  Simulation shall execute only when the      High
-                          user activates Run.
+                          user activates Run or Step Run.
 
   FR-3.6                  The application shall not automatically     High
                           re-run the simulator after circuit edits.
 
   FR-3.7                  After a successful circuit mutation and     High
-                          before the next successful Run, any retained
-                          simulation result shall remain visible and
+                          before the next successful Run or Step Run,
+                          any retained simulation result shall remain visible and
                           shall be marked stale.
 
   FR-3.8                  The application shall clearly indicate when High
@@ -685,13 +819,23 @@ current file path and establish the current circuit as the clean baseline.
   FR-3.10                 Measurement markers shall not alter the     High
                           simulated statevector.
 
-  FR-3.11                 Run shall execute synchronously on the       High
-                          GUI thread. Temporary UI blocking during Run
-                          is acceptable for this release.
+  FR-3.11                 Run and Step Run shall execute synchronously High
+                          on the GUI thread. Temporary UI blocking is
+                          acceptable for this release.
 
-  FR-3.12                 A failed Run shall leave the current circuit High
-                          unchanged and shall preserve any previous
-                          simulation result and its Simulation status.
+  FR-3.12                 A failed Run or Step Run shall leave the      High
+                          current circuit unchanged and shall preserve any previous
+                          simulation result, trace, selected step,
+                          navigation mode, and Simulation status.
+
+  FR-3.16                 Run and Step Run shall use the same exact   High
+                          simulation. Run displays the final snapshot;
+                          Step Run displays the initial snapshot and
+                          reveals trace navigation.
+
+  FR-3.15                 Browsing snapshots shall not invoke the          High
+                          simulator or change the circuit, history, Save
+                          status, or Simulation status.
   -----------------------------------------------------------------------
 
 ## 9. Visualisation requirements
@@ -708,24 +852,27 @@ current file path and establish the current circuit as the clean baseline.
                           which it corresponds.   
 
   FR-4.3                  Each Bloch sphere shall High
-                          show the X, Y, and Z    
-                          axes.                   
+                          show the X, Y, and Z axes with labels that
+                          remain legible as the view rotates.
 
   FR-4.4                  The reduced Bloch       High
                           vector shall be         
                           rendered as a point     
                           within or on the unit   
-                          sphere.                 
+                          sphere and remain visually distinguishable
+                          from the wireframe.
 
   FR-4.5                  A pure single-qubit     Medium
                           state shall be          
                           represented on the      
                           sphere surface within   
-                          numerical tolerance.    
+                          numerical tolerance and remain visually
+                          distinguishable from the wireframe.
 
   FR-4.6                  A mixed reduced state   High
                           may be represented      
-                          inside the sphere.      
+                          inside the sphere and remain visually
+                          distinguishable from the wireframe.
 
   FR-4.7                  The system shall        High
                           display the full        
@@ -749,9 +896,21 @@ current file path and establish the current circuit as the clean baseline.
                           tolerance.              
 
   FR-4.10                 Bloch-sphere and        High
-                          histogram views shall   
-                          refresh after a         
-                          successful Run.         
+                          histogram views shall refresh after a
+                          successful Run or Step Run and when the
+                          selected trace step changes without resetting Bloch camera
+                          orientations while the result view remains open.
+
+  FR-4.15                 The interface shall identify the selected     High
+                          step as the initial state or the state after a
+                          particular occupied column.
+
+  FR-4.16                 Icon-only Previous and Next controls shall  High
+                          appear after Step Run and navigate snapshots
+                          without rerunning. They shall be hidden after
+                          Run. Previous is
+                          disabled at the initial state and Next is
+                          disabled at the final state.
 
   FR-4.11                 The system shall allow  Medium
                           the user to export the  
@@ -759,14 +918,14 @@ current file path and establish the current circuit as the clean baseline.
                           PNG file.               
 
   FR-4.12                 The system shall allow  Medium
-                          the user to export the  
-                          Bloch-sphere view as a  
-                          PNG file.               
+                          the user to export the
+                          Bloch-sphere view as a PNG file showing the
+                          currently selected snapshot and matching the
+                          displayed camera orientations.
 
   FR-4.13                 The system shall allow  Medium
-                          the user to export the  
-                          histogram view as a PNG 
-                          file.                   
+                          the user to export the histogram view as a PNG
+                          file showing the currently selected snapshot.
 
   FR-4.14                 The interface shall     Medium
                           provide concise         
@@ -774,7 +933,35 @@ current file path and establish the current circuit as the clean baseline.
                           tooltips describing     
                           what the Bloch sphere   
                           and histogram           
-                          represent.              
+                          represent, how to rotate a sphere by dragging,
+                          and how to reset its view.
+
+  FR-4.17                 Each Bloch sphere shall use a wireframe that      High
+                          communicates three-dimensional structure and
+                          distinguishes front-facing from rear-facing lines.
+
+  FR-4.18                 Left-button dragging that starts inside a sphere's High
+                          drawing area shall rotate only that sphere's view.
+                          Each sphere shall retain its own orientation.
+
+  FR-4.19                 Rotating a sphere shall not change its simulated  High
+                          Bloch vector, the circuit, history, Save status,
+                          Simulation status, or selected simulation step.
+
+  FR-4.20                 Each sphere shall display its qubit's numeric     High
+                          Bloch-vector (x, y, z) coordinates independently
+                          of camera orientation.
+
+  FR-4.21                 One icon-only Reset View control shall      Medium
+                          return all spheres to their default
+                          orientations.
+
+  FR-4.22                 Selecting a simulation snapshot shall update the  High
+                          displayed vector while preserving each sphere's
+                          orientation.
+
+  FR-4.23                 Exporting the Bloch view as PNG shall capture the  Medium
+                          displayed orientations and selected snapshot.
   -----------------------------------------------------------------------
 
 ## 10. Session management
@@ -842,9 +1029,9 @@ The schema shall not contain simulation results.
                           using the standard error mechanism without
                           exposing raw exceptions.
 
-  FR-5.11                 The system shall warn the user before New,   Medium
-                          Load, Import OpenQASM, or application Exit when Save status is
-                          `Dirty`, using exactly the choices `Save`,
+  FR-5.11                 The system shall warn before closing a dirty Medium
+                          tab, exiting with dirty sessions, or replacing
+                          a dirty session via Apply to Circuit, using `Save`,
                           `Don't Save`, and `Cancel`, with the lifecycle
                           behavior defined in Section 6.5.
 
@@ -885,6 +1072,34 @@ The schema shall not contain simulation results.
                           order: placements by increasing
                           column, then lowest occupied
                           qubit, with `controls` ascending.
+
+  FR-5.19                 The application shall provide     Medium
+                          named built-in example circuits
+                          with concise descriptions.
+
+  FR-5.20                 The user shall be able to load    Medium
+                          a selected built-in example as
+                          the active circuit in a new tab.
+
+  FR-5.21                 A loaded example shall have no    High
+                          file path or saved baseline and
+                          Save status `Dirty`.
+
+  FR-5.22                 A new example tab shall start    High
+                          without simulation results and with
+                          Simulation status `None`.
+
+  FR-5.23                 A new example tab shall start    High
+                          with empty undo and redo history.
+
+  FR-5.24                 Loading an example shall preserve High
+                          existing tabs without prompting.
+                          Closing its dirty tab shall use
+                          LC-12 to LC-15.
+
+  FR-5.25                 A failed example load shall      High
+                          leave the complete prior session
+                          state unchanged.
   -----------------------------------------------------------------------
 
 ## 11. OpenQASM 2.0 interoperability
@@ -918,7 +1133,7 @@ The importer shall reject:
 -   unsupported classical operations;
 -   unsupported gate arguments, including whole-register operands such as
     `h q;`;
--   repeated, out-of-range, or non-contiguous `cx`/`ccx` operands;
+-   repeated or out-of-range `cx`/`ccx` operands;
 -   a quantum register not named `q`;
 -   a missing `include "qelib1.inc";`;
 -   more than 10 qubits;
@@ -977,11 +1192,12 @@ The importer shall reject:
                           supported interchange format.
 
   FR-6.11                 A successful Import OpenQASM operation shall  Medium
-                          replace the current session with the imported circuit as a
+                          open a new tab with the imported circuit as a
                           new unsaved `.qcs` session (no file path, Save
                           status `Dirty`), clear
-                          any existing simulation result so Simulation
-                          status becomes `None`, and clear undo/redo history.
+                          simulation state in the new tab so its status
+                          is `None`, and start with empty undo/redo history.
+                          Existing tabs shall remain unchanged.
 
   FR-6.12                 A failed Import OpenQASM operation shall      High
                           leave the current circuit, Save status,
@@ -1058,6 +1274,31 @@ The importer shall reject:
                           `.qcs` schema and       
                           supported OpenQASM 2.0  
                           subset.                 
+  FR-7.6                  The circuit editor shall display standard gate symbols
+                          on the circuit, and the compact gate palette shall
+                          present symbolic icons with a tooltip for each gate.
+                          The palette shall be arranged vertically.
+
+  FR-7.7                  The main window shall place simulation results below
+                          the circuit workspace, with the Bloch and probability
+                          views available side by side.
+
+  FR-7.8                  The main window shall show an editable OpenQASM 2.0
+                          editor beside the circuit canvas. It shall display a
+                          deterministic export of the current circuit, check
+                          syntax as the text changes, report syntax and
+                          supported-subset errors, and apply valid supported
+                          programs to the circuit when requested.
+  FR-7.9                  The application shall provide a Preferences window
+                          reachable from the Edit menu. It shall allow users
+                          to choose an appearance theme and persist the choice
+                          between launches.
+
+  FR-7.10                 The application shall provide Dark and Dark Purple
+                          themes with a flat, modern visual style. The chosen
+                          theme shall apply to the main window, editor panels,
+                          Preferences window, and custom-painted circuit and
+                          result views.
   -----------------------------------------------------------------------
 
 ## 13. Non-functional requirements
@@ -1072,7 +1313,9 @@ The importer shall reject:
                           50 gates, and a fully populated 10-qubit,
                           50-column circuit (500 single-qubit gates), shall
                           have its statevector,
-                          basis probabilities, and Bloch vectors
+                          basis probabilities, Bloch vectors, and a
+                          display trace with an initial snapshot and
+                          snapshots after occupied columns
                           computed within 2 seconds of Run
                           activation. Qt rendering time is excluded
                           from this measurement.
@@ -1101,7 +1344,8 @@ The importer shall reject:
                           stack traces.
 
   NFR-2.3                 The main window shall keep the circuit  Medium
-                          canvas and result visualisations accessible
+                          canvas, Step Run navigation, and result
+                          visualisations accessible
                           without requiring separate application windows.
 
   NFR-2.4                 Target qubits, control qubits, and       Medium
@@ -1117,21 +1361,39 @@ The importer shall reject:
                           click/Ctrl/Cmd/marquee selection rules in
                           Section 6.3 consistently.
 
-  NFR-2.7                 The circuit canvas shall provide   High
-                          all qubit wires and all 50
-                          columns and may scroll
-                          horizontally and vertically. At
-                          1920x1080 with the window filling
-                          the screen, the palette, the
-                          scrollable canvas, and access to
-                          the Bloch-sphere and histogram
-                          views shall all be available in
-                          the same window. Drag/drop,
-                          selection, paste, and arrow-key
-                          movement shall behave identically
-                          for cells reached by scrolling,
-                          and a moved or pasted selection
-                          shall be scrolled into view.
+  NFR-2.7                 The circuit canvas shall make every wire and every  High
+                          editor column 0..49 reachable for placement,
+                          selection, paste, and movement. It may reveal
+                          columns progressively according to FR-1.51 and
+                          FR-1.55. A horizontal or vertical scrollbar shall
+                          appear only when the corresponding canvas content
+                          exceeds its viewport. At 1920×1080 with the window
+                          filling the screen, the gate palette, canvas,
+                          OpenQASM editor, and access to the Bloch-sphere and
+                          histogram views shall be available in the same
+                          window. Simulation results shall appear below the
+                          workspace with step controls and the selected-step
+                          label after Step Run. Drag/drop, selection, paste,
+                          and arrow-key movement shall behave identically in
+                          cells reached by scrolling. A moved or pasted
+                          selection shall be scrolled into view according to
+                          FR-1.56.
+
+  NFR-2.8                 At the reference 1920x1080 layout, Bloch wireframes, Medium
+                          axis labels, vector indicators, numeric coordinates,
+                          and the Reset View control shall remain readable and
+                          accessible alongside the histogram.
+
+  NFR-2.9                 Canvas selection outlines, gate ghosts, and  Medium
+                          valid/invalid placement cues shall use colors
+                          supplied by the active Dark or Dark Purple theme.
+                          Their visible outlines or symbols shall have a
+                          contrast ratio of at least 3:1 against the canvas
+                          background after transparency is applied. Any
+                          explanatory text shall have a contrast ratio of at
+                          least 4.5:1. Valid and invalid states shall also
+                          differ by outline style or symbol, so color is not
+                          their sole distinction.
   -----------------------------------------------------------------------
 
 ### 13.3 Reliability
@@ -1181,7 +1443,11 @@ The importer shall reject:
                           authentication system,  
                           or remote access        
                           mechanism shall be      
-                          required.               
+                          required.
+
+  NFR-4.4                 Built-in example       High
+                          circuits shall be
+                          available offline.
   -----------------------------------------------------------------------
 
 ### 13.5 Maintainability
@@ -1258,10 +1524,10 @@ The importer shall reject:
                           matrices.               
 
   NFR-7.3                 The simulation engine   High
-                          shall expose a non-GUI  
-                          API that accepts a      
-                          circuit and returns     
-                          simulation results.     
+                          shall expose a non-GUI
+                          API that accepts a
+                          circuit and returns simulation results and the
+                          initial/after-column display trace.
 
   NFR-7.4                 Validation shall be     High
                           independently testable  
@@ -1293,6 +1559,11 @@ The importer shall reject:
                           6.5 shall be testable
                           without constructing Qt
                           objects.
+
+  NFR-7.9                 Every bundled example       High
+                          shall be independently
+                          loadable and pass normal
+                          circuit validation.
   -----------------------------------------------------------------------
 
 ## 14. Data requirements
@@ -1324,6 +1595,11 @@ Simulation results shall exist only in memory and shall contain:
 -   basis-state probabilities;
 -   reduced Bloch vector for each qubit.
 
+The application session shall retain a display trace of snapshots containing
+the column identifier (`None` for the initial state), basis probabilities,
+and per-qubit Bloch vectors. Snapshots do not retain full statevectors.
+Neither the final result nor the trace is persisted in `.qcs` files.
+
 ### 14.3 `.qcs`
 
 The `.qcs` format shall persist only the circuit definition and schema
@@ -1337,7 +1613,8 @@ Section 11.
 ### 14.5 Images
 
 PNG exports shall contain only the rendered circuit, Bloch-sphere view,
-or histogram view requested by the user.
+or histogram view requested by the user. A Bloch PNG shall show the
+currently selected simulation snapshot at each sphere's displayed angle.
 
 ## 15. External interfaces
 
@@ -1347,6 +1624,9 @@ The main window shall provide:
 
 -   gate palette;
 -   circuit canvas with 1--10 qubits and 50 columns;
+-   editable OpenQASM 2.0 panel beside the circuit canvas;
+-   simulation results below the workspace, with Bloch spheres and the
+    probability histogram side by side;
 -   Bloch-sphere visualisation;
 -   probability histogram;
 -   New;
@@ -1358,9 +1638,21 @@ The main window shall provide:
 -   Export image;
 -   Change target command for a selected CNOT or Toffoli;
 -   Run;
+-   Step Run;
 -   visible Save status (`Clean` or `Dirty`);
 -   visible Simulation status (`None`, `Current`, or `Stale`);
 -   the standard error presentation mechanism.
+
+The gate palette shall be a compact vertical column of symbolic icons. Each
+icon shall have an accessible name and a tooltip describing the gate. Circuit
+gates shall use conventional quantum-circuit notation, including control dots,
+target circled-plus symbols, and the measurement marker.
+
+The OpenQASM editor shall display the current circuit's canonical OpenQASM
+representation. Editing the text shall not modify the circuit until the user
+applies it. Syntax feedback shall use Qiskit's OpenQASM 2 parser; the app's
+supported-subset importer shall then determine whether the program can be
+applied. Invalid text shall leave the circuit and session state unchanged.
 
 The circuit canvas shall provide a clear grid position for each
 wire/column cell so that drag/drop, paste anchoring, and arrow-key
@@ -1405,7 +1697,7 @@ crashing:
 5.  Gate or second Measurement after Measurement.
 6.  Invalid circuit size.
 7.  Negative or out-of-range column index, including columns beyond 49.
-8.  Non-contiguous CNOT or Toffoli placement.
+8.  Invalid CNOT or Toffoli arity or duplicate operands.
 9.  Invalid `.qcs` JSON.
 10. Unsupported `.qcs` schema version.
 11. Missing `.qcs` file.
@@ -1426,7 +1718,7 @@ Rejected drag/drop, movement, multi-selection movement, and paste
 operations shall leave the circuit unchanged and shall not create an
 undo-history entry.
 
-A failed Run shall leave the current circuit unchanged and shall preserve
+A failed Run or Step Run shall leave the current circuit unchanged and shall preserve
 any previous result and its Simulation status unchanged.
 
 A failed Load/Open or Import operation shall leave the current circuit,
@@ -1465,10 +1757,10 @@ The implementation shall include automated tests for at least:
   S and T                             correct Qiskit-compatible phase
                                       behavior
 
-  CNOT contiguous wires               one target, one control; either wire
+  CNOT distinct wires                 one target, one control; either wire
                                       may be the target
 
-  Toffoli contiguous wires            one target, two controls; any of the
+  Toffoli distinct wires              one target, two controls; any of the
                                       three wires may be the target
 
   Toffoli with controls not both 1    target unchanged
@@ -1510,15 +1802,18 @@ The implementation shall include automated tests for at least:
 
   Edit after Undo                     redo history cleared
 
-  New/Load success                    Save=`Clean`; Simulation=`None`;
-                                      undo/redo history cleared
+  New/Load success                    new clean tab; Simulation=`None`;
+                                      empty history; existing tabs unchanged
 
   Import success                      new unsaved session: Save=`Dirty`;
                                       no file path; Simulation=`None`;
                                       undo/redo history cleared
 
-  Failed Load/Import                  complete pre-operation application
+  Failed Load/Import/Example          complete pre-operation application
                                       state unchanged
+
+  Example with dirty tab open          opens a new unsaved tab; existing
+                                      session unchanged; no prompt
 
   Failed Run                          previous result and its status
                                       unchanged; circuit unchanged
@@ -1542,6 +1837,14 @@ The implementation shall include automated tests for at least:
 
   Entangled qubit Bloch vector        reduced vector may lie inside the
                                       sphere
+
+  Bloch camera rotation              changes only the view orientation;
+                                      vector coordinates and session state
+                                      remain unchanged
+
+  Bloch snapshot and export           snapshot changes retain each angle;
+                                      PNG matches the displayed snapshot
+                                      and orientations
 
   Invalid overlapping gates           validation failure
 
@@ -1588,14 +1891,23 @@ The implementation shall include automated tests for at least:
 
   Keyboard shortcuts                  each of FR-1.31 to FR-1.44 works
 
+  Each bundled example                independently loadable, valid, and
+                                      simulatable using the normal API
+
+  Built-in example catalog            Five named examples, each described,
+                                      loadable, and valid offline
+
+  Load Example                         New tab; success is Dirty, has no
+                                      path/baseline, clears simulation/history
+
   QASM cx/ccx argument order          controls first, target last on import
                                       and export
 
   QASM operation limit                50 operations accepted; 51 rejected;
                                       state unchanged
 
-  QASM invalid operands               repeated, out-of-range,
-                                      non-contiguous, or `h q;` rejected
+  QASM invalid operands               repeated, out-of-range, or `h q;`
+                                      rejected; nonadjacent cx/ccx accepted
 
   QASM header/register rules          missing include or register not `q`
                                       rejected; `//` comments ignored
@@ -1603,8 +1915,10 @@ The implementation shall include automated tests for at least:
   QASM export preamble                OPENQASM, include, qreg; creg only
                                       with Measurement
 
-  Import when Dirty                   Save/Don't Save/Cancel offered;
-                                      Cancel keeps all state
+  File Import when Dirty              new unsaved tab; existing tab unchanged
+
+  Dirty tab close / Exit              Save/Don't Save/Cancel offered;
+                                      Cancel or failed Save prevents closing
 
   Save after Import                   file-save dialog opens; then `Clean`
 
@@ -1616,8 +1930,8 @@ The implementation shall include automated tests for at least:
 
   Headless session tests              Section 6.5 transitions run without Qt
 
-  Layout at 1920x1080                 palette, scrollable canvas, and
-                                      results reachable in one window
+  Layout at 1920x1080                 palette, scrollable canvas, OpenQASM
+                                      editor, and bottom results in one window
 
   Wayland interaction                 drag/drop, shortcuts, dialogs, PNG
                                       export work; tiled and floating
@@ -1633,7 +1947,7 @@ The release shall be accepted only when all of the following are true:
     Medium-priority FR and NFR is implemented, or is listed as a known
     limitation in the release notes.
 -   The full gate palette works.
--   CNOT and Toffoli are atomic, single-column, contiguous-wire objects
+-   CNOT and Toffoli are atomic, single-column objects on distinct operand wires
     with the specified target/control arrangement.
 -   Rectangular selection and the defined click/Ctrl/Cmd selection rules
     work.
@@ -1644,18 +1958,26 @@ The release shall be accepted only when all of the following are true:
 -   Arrow keys move selections by exactly one grid cell per press.
 -   Undo/redo works for every successful circuit mutation and follows the
     saved-baseline rules.
--   New/Load/Import clear undo/redo history only after successful
-    completion.
+-   New/Load/Import/Load Example start new tabs with empty undo/redo history
+    only after successful completion, preserving all existing tabs.
+-   The five built-in examples have useful names/descriptions, validate, and
+    can be loaded, run, edited, exported, and saved with Save As offline.
 -   Qubit resizing follows the confirmation rules and records a
     destructive resize as one mutation.
 -   Validation prevents invalid circuits from reaching simulation.
--   Run produces the required statevector-derived outputs.
--   Run is synchronous in the GUI thread for this release.
+-   Run and Step Run produce the required statevector-derived outputs.
+-   Run and Step Run are synchronous in the GUI thread for this release.
 -   Save/load preserves the circuit definition.
--   New/Load/Import clear simulation results.
+-   New/Load/Import start new tabs without simulation results.
 -   OpenQASM import/export works for the defined subset and preserves
     execution order and supported gate semantics.
 -   PNG exports work for circuit, Bloch-sphere, and histogram views.
+-   Each Bloch sphere rotates independently by left-drag within its drawing
+    area. Wireframe front and rear lines, axes, labels, vector, numeric
+    coordinates, and Reset View remain legible at varied angles.
+-   Bloch rotation leaves circuit, history, statuses, vector coordinates, and
+    selected step unchanged. Snapshot navigation retains all sphere angles.
+-   Bloch PNG export matches the displayed angles and selected snapshot.
 
 ### 18.2 State-management acceptance
 
@@ -1667,12 +1989,13 @@ The release shall be accepted only when all of the following are true:
     `Stale`.
 -   Successful Run makes Simulation=`Current` without changing Save status.
 -   Failed Run leaves the previous result and its Simulation status unchanged.
--   Successful New/Load sets Save=`Clean`; successful Import sets
-    Save=`Dirty` (new unsaved session); both set Simulation=`None` and
-    clear history.
+-   Successful New/Load sets Save=`Clean`; successful Import and Load Example set
+    Save=`Dirty` (new unsaved session); each new tab starts with Simulation
+    `None` and empty history. Existing tabs are preserved. Load Example also
+    has no path or baseline.
 -   Failed Load/Import leaves the complete pre-operation state unchanged.
--   Dirty New/Load/Import/Exit prompts offer exactly `Save`, `Don't Save`, and
-    `Cancel` with the required behavior.
+-   Dirty tab close, Exit, and Apply to Circuit prompts offer exactly `Save`,
+    `Don't Save`, and `Cancel` with the required behavior.
 
 ### 18.3 Simulation acceptance
 
@@ -1721,6 +2044,10 @@ dependency versions. Other platforms are not part of release acceptance.
 
   FR-4                    Visualisation layer     GUI/integration tests
 
+  FR-4.17 to FR-4.23, NFR-2.8  Rotatable Bloch view  GUI interaction,
+                                                  projection/export tests;
+                                                  manual visual acceptance
+
   FR-5                    Session manager         QCS round-trip and
                                                   lifecycle tests
 
@@ -1728,6 +2055,11 @@ dependency versions. Other platforms are not part of release acceptance.
                                                   deterministic-order tests
 
   FR-7                    Documentation/UI        Usability inspection
+
+  FR-5.19 to FR-5.25, LC-18  Example catalog, session operation, GUI menu
+                             Catalog/session/GUI lifecycle tests
+
+  NFR-4.4, NFR-7.9          Bundled catalog        Offline and validation tests
 
   NFR-1                   Simulator/editor        Performance tests
 
@@ -1824,23 +2156,24 @@ The following decisions are normative for the current release:
 11. A new mutation after Undo clears the redo history.
 12. Every successful circuit mutation creates exactly one undo-history
     entry.
-13. Run, Save, Save As, Load, Import, Export, and selection changes do not
+13. Run, Save, Save As, Load, Load Example, Import, Export, and selection changes do not
     create undo-history entries.
-14. Successful New, Load, and Import clear undo/redo history; failed
-    operations do not.
+14. Successful New, Load, Load Example, and file Import open independent tabs
+    with empty history; existing tabs and failed operations leave history unchanged.
 15. Successful New and Load establish the resulting circuit as `Clean`; a
     successful Import creates a new unsaved session that is `Dirty`. All
-    three clear simulation results to `None`.
+    new tabs start with Simulation status `None`.
 16. Run occurs synchronously on the GUI thread in the current release.
-17. Run changes only simulation state; it does not affect Save status.
+17. Run and Step Run change only simulation state; they do not affect Save status.
 18. A failed Run leaves any previous result and its Simulation status
     unchanged.
-19. Load/Open and Import are atomic; failure leaves the complete prior
+19. Load/Open, Import, and Load Example are atomic; failure leaves the complete prior
     application state unchanged.
 20. Save and Save As establish the current circuit as the clean baseline
     after successful completion.
 21. Save on a never-saved circuit opens a file-save dialog.
-22. Dirty New, Load, Import, and Exit use exactly `Save`, `Don't Save`, and `Cancel`.
+22. Dirty tab close, Exit, and Apply to Circuit use exactly `Save`, `Don't Save`,
+    and `Cancel`; New, Load, file Import, and Load Example preserve existing tabs.
 23. Invalid drag/drop, movement, multi-selection movement, and paste are
     rejected atomically, show the standard error message, and create no
     undo entry.
@@ -1849,7 +2182,7 @@ The following decisions are normative for the current release:
     unless Ctrl/Cmd is held.
 26. Paste uses the clicked destination cell as the top-left anchor and
     preserves the selection's relative structure.
-27. CNOT and Toffoli are contiguous-wire, single-column atomic objects.
+27. CNOT and Toffoli are single-column atomic objects on any distinct qubits.
 28. For CNOT and Toffoli, the target may be any occupied wire; the other
     occupied wire(s) are controls. OpenQASM uses Qiskit argument order
     (controls first, target last).
@@ -1878,17 +2211,18 @@ The following decisions are normative for the current release:
 41. The public requirements document shall contain no private SRS content
     beyond the functional decisions necessary to implement and verify Open
     QSim.
-42. The application always edits a `.qcs` session. Import OpenQASM creates
+42. Load Example is distinct from Load/Open `.qcs`: it opens one of five fixed bundled circuits in a new tab as an unsaved session with no path or baseline (`Dirty`), no simulation, and empty history. Existing tabs remain unchanged without prompting. The catalog is offline; examples are editable and can be saved with Save As. User-managed examples are out of scope.
+43. The application always edits a `.qcs` session. Import OpenQASM creates
     a new unsaved session (`Dirty`, no file path, no saved baseline); the
-    `.qasm` file never becomes the session file.
-43. A session with no saved baseline is always `Dirty`.
-44. Circuit equality ignores the order of placements and of control indices.
-45. An operation that leaves the circuit definition unchanged is not a
+    `.qasm` file never becomes the session file. Existing tabs remain unchanged.
+44. A session with no saved baseline is always `Dirty`.
+45. Circuit equality ignores the order of placements and of control indices.
+46. An operation that leaves the circuit definition unchanged is not a
     mutation.
-46. A newly dropped CNOT or Toffoli has its controls on the upper wires and
+47. A newly dropped CNOT or Toffoli has its controls on the upper wires and
     its target on the bottom wire; a Change target command alters the
     target wire.
-47. The sole tested platform is CachyOS (Arch based) under Hyprland/Wayland
+48. The sole tested platform is CachyOS (Arch based) under Hyprland/Wayland
     on the reference laptop at 1920x1080; Windows, macOS, and other Linux
     distributions are not claimed in this release.
 
@@ -1904,12 +2238,12 @@ resolved previously ambiguous requirements.
 This revision resolves inconsistencies found in review:
 
 -   CNOT and Toffoli now follow the Qiskit/OpenQASM convention: the target may
-    be any wire of the contiguous block, and OpenQASM arguments are written
-    controls first, target last. Default drop orientation and a Change target
-    command were added (FR-1.49, FR-1.50).
+    be any operand wire, including nonadjacent operands. OpenQASM arguments
+    are written controls first, target last. Default drop orientation and a
+    Change target command were added (FR-1.49, FR-1.50).
 -   The application always edits a `.qcs` session. Import OpenQASM creates a
-    new unsaved session (`Dirty`) and, like New, Load, and Exit, prompts when
-    Save status is `Dirty` (LC-10, LC-12).
+    new unsaved tab (`Dirty`). New, Load, Import, and Load Example preserve
+    existing tabs; dirty tab close and Exit use the save guard (LC-10, LC-12, LC-18).
 -   Circuit equality is defined over a canonical form (Section 14.1).
 -   A failed Run leaves the previous result and its status unchanged (LC-8).
 -   Lifecycle rules received IDs (LC-1 to LC-17) and Section 6.5 governs when

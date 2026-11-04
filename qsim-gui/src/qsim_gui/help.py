@@ -18,8 +18,9 @@ validating, simulating, and visualising small quantum circuits.
 It performs exact, noiseless statevector simulation on a classical computer using
 Qiskit Aer.
 
-**Version:** 0.1.0  
-**License:** Educational and prototyping desktop software  
+**Version:** 1.2.0
+
+**License:** MIT License
 **Environment:** Fully offline
 """
 

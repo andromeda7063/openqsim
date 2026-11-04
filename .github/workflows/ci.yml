@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, "v**/dev"]
   pull_request:
-    branches: [main, dev]
+    branches: [main, dev, "v**/dev"]
 
 jobs:
   test:
@@ -28,7 +28,7 @@ jobs:
         run: uv python install 3.13
 
       - name: Install dependencies
-        run: uv sync
+        run: uv sync --locked
 
       - name: Ruff linter check
         run: uv run ruff check .
@@ -39,8 +39,19 @@ jobs:
       - name: Mypy typecheck
         run: uv run mypy libqsim
 
-      - name: Run boundary tests
+      - name: Run core tests
         run: uv run pytest libqsim/tests
+
+      - name: Run GUI tests (offscreen)
+        run: QT_QPA_PLATFORM=offscreen uv run pytest qsim-gui/tests
+
+      - name: Run acceptance tests (offscreen)
+        run: QT_QPA_PLATFORM=offscreen uv run pytest tests/acceptance
+
+      - name: Verify traceability report is current
+        run: |
+          uv run python tools/trace_report.py
+          git diff --exit-code -- docs/traceability-report.md
 
       - name: Run Qiskit conventions spike
         run: uv run python spikes/qiskit_conventions.py

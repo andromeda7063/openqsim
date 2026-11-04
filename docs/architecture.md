@@ -13,6 +13,7 @@ UI
 ├── selection / copy / paste
 ├── visualisation
 └── command bindings and state indicators (views over the session layer)
+    └── application appearance and Preferences dialog
 
 Domain
 ├── Circuit
@@ -63,6 +64,11 @@ The `libqsim` package should not depend on PySide6.
 The GUI should communicate with the core through domain and application APIs
 rather than implementing quantum-circuit semantics inside widgets.
 
+The GUI owns appearance preferences. `qsim_gui.theme` applies the selected
+palette and flat widget styling, while `PreferencesDialog` edits the available
+theme. The theme name is stored with Qt's local `QSettings`; appearance does
+not affect the circuit session or its undo history.
+
 Save status, Simulation status, the saved baseline, undo/redo history, and the
 candidate/commit mutation pipeline belong to the application session layer in
 `libqsim`, not to widgets, so the state-transition rules can be tested without
@@ -91,7 +97,8 @@ Release constraints include:
 - qubit indices `0..n-1`
 - at most one gate on a given wire/column
 - multi-qubit gates occupy all referenced wires
-- CNOT and Toffoli are contiguous, single-column atomic objects
+- CNOT and Toffoli are single-column atomic objects on distinct operand wires;
+  operands may be nonadjacent and crossed intermediate wires are not occupied
 
 Qubit 0 is the top wire and the least-significant bit in computational-basis
 indexing.
@@ -118,7 +125,7 @@ Validation checks include:
 - duplicate qubit references
 - wire/column collisions
 - Measurement placement
-- CNOT and Toffoli contiguity and target/control arrangement
+- CNOT and Toffoli distinct operands and target/control arrangement
 
 Validation returns a list of validation errors. An empty list indicates a
 valid circuit.
@@ -138,6 +145,11 @@ The simulation layer:
 4. ignores Measurement when calculating the statevector;
 5. calculates computational-basis probabilities;
 6. calculates one reduced Bloch vector for each qubit.
+
+The simulation API can also return a display trace containing the all-zero
+initial state and derived probabilities/Bloch vectors after each occupied
+column. The session owns the retained trace and selected step; the GUI only
+navigates and displays those snapshots. The trace is in-memory only.
 
 Simulation is exact noiseless statevector simulation within the application's
 numerical precision.
@@ -170,9 +182,9 @@ Imported operations are placed into successive editor columns according to
 statement order.
 
 OpenQASM is only converted to or from a circuit. The application always edits a
-`.qcs` session: a successful import replaces the current session with a new
-unsaved `.qcs` session (no file path, no saved baseline) and never makes the
-`.qasm` file the session file.
+`.qcs` session: a successful import opens a new tab with an unsaved session (no
+file path, no saved baseline) and never makes the `.qasm` file the session file.
+The active tab and its session remain open.
 
 `cx` and `ccx` use Qiskit argument order (controls first, target last).
 
@@ -187,8 +199,12 @@ The OpenQASM layer is independent of the PySide6 UI.
 
 The GUI provides:
 
-- gate palette
+- compact vertical symbolic gate palette with tooltips
 - circuit canvas
+- editable OpenQASM 2.0 editor beside the canvas, with parser feedback and
+  explicit application of valid supported programs
+- simulation results below the workspace, with Bloch and probability views
+  side by side
 - New / Save / Save As / Open
 - OpenQASM import/export
 - Run
@@ -224,24 +240,28 @@ SimulationStatus
 A successful circuit mutation recalculates Save status against the saved
 baseline. If a simulation result exists, the result becomes stale.
 
-A successful Run replaces the retained simulation result and makes it current
-without changing Save status.
+A successful Run or Step Run replaces the retained simulation result and trace
+and makes it current without changing Save status. Run selects the final
+snapshot; Step Run selects the initial state and enables trace navigation.
 
 Undo and Redo change the circuit and recalculate Save status. They make any
 retained simulation result stale and do not restore historical simulation
 results.
 
-The application edits a single `.qcs` session: a circuit, an optional file path,
-and an optional saved baseline. A session with no saved baseline is always
-`Dirty`.
+Each editor tab owns an independent `.qcs` session: a circuit, an optional file
+path, an optional saved baseline, simulation result, and undo/redo history. A
+session with no saved baseline is always `Dirty`. The GUI presents these
+sessions as tabs while the application session layer owns each session's state.
 
-Successful New and Load/Open establish the resulting circuit as clean, clear
-simulation results, and clear undo/redo history. A successful Import replaces
-the session with a new unsaved session (no file path, no baseline), so Save
-status is `Dirty`; it also clears simulation results and undo/redo history.
+New, Load/Open, Import, and Load Example create a new editor tab with an
+independent session; the existing tabs remain open. Successful New and
+Load/Open establish the resulting circuit as clean. Import and Load Example
+create unsaved sessions with no file path or baseline, so Save status is
+`Dirty`. Each new session starts with no simulation result and empty undo/redo
+history.
 
-New, Load/Open, Import, and Exit prompt `Save` / `Don't Save` / `Cancel` when
-Save status is `Dirty`.
+Closing a dirty editor tab and exiting with dirty sessions offer `Save` /
+`Don't Save` / `Cancel` for the affected session.
 
 A failed Run leaves the retained result and its Simulation status unchanged.
 

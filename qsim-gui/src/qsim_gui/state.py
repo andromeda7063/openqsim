@@ -6,7 +6,7 @@ from pathlib import Path
 from libqsim.application.operations import OperationResult
 from libqsim.application.session import EditorSession, RunOutcome, SaveStatus, SimulationStatus
 from libqsim.domain.models import Circuit
-from libqsim.simulation.results import SimulationResult
+from libqsim.simulation.results import SimulationResult, SimulationSnapshot
 from PySide6.QtCore import QObject, Signal
 
 
@@ -49,6 +49,25 @@ class SessionAdapter(QObject):
         return self._session.simulation_result
 
     @property
+    def simulation_trace(self) -> tuple[SimulationSnapshot, ...]:
+        return self._session.simulation_trace
+
+    @property
+    def selected_step(self) -> int:
+        return self._session.selected_step
+
+    @property
+    def step_navigation_active(self) -> bool:
+        return self._session.step_navigation_active
+
+    @property
+    def selected_snapshot(self) -> SimulationSnapshot | None:
+        return self._session.selected_snapshot
+
+    def select_step(self, step: int) -> bool:
+        return self._session.select_step(step)
+
+    @property
     def can_undo(self) -> bool:
         return self._session.can_undo
 
@@ -68,8 +87,10 @@ class SessionAdapter(QObject):
     def run(
         self,
         simulate_fn: Callable[[Circuit], SimulationResult] | None = None,
+        *,
+        step_mode: bool = False,
     ) -> RunOutcome:
-        return self._session.run(simulate_fn=simulate_fn)
+        return self._session.run(simulate_fn=simulate_fn, step_mode=step_mode)
 
     def new(self) -> None:
         self._session.new()

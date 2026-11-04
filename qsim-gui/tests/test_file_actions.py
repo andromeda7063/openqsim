@@ -25,8 +25,8 @@ def qapp() -> Generator[QApplication]:
     yield app  # type: ignore[misc]
 
 
-@pytest.mark.req("FR-5.11", "LC-12", "LC-13", "LC-14", "LC-15")
-def test_new_when_dirty_prompts_three_choices(qapp: QApplication, tmp_path: Path) -> None:
+@pytest.mark.req("FR-5.1", "LC-6", "LC-9")
+def test_new_appends_a_tab_without_replacing_a_dirty_session(qapp: QApplication) -> None:
     session = EditorSession()
     adapter = SessionAdapter(session)
     ui = StubUserInterface()
@@ -36,39 +36,13 @@ def test_new_when_dirty_prompts_three_choices(qapp: QApplication, tmp_path: Path
     adapter.apply(place_gate(session.circuit, GateType.H, qubit=0, column=0))
     assert adapter.save_status == SaveStatus.DIRTY
 
-    # 1. User selects Cancel -> circuit unchanged, still dirty
-    ui.save_prompt_choices = [UserChoice.CANCEL]
-    assert window.commands.handle_new() is False
+    assert window.commands.handle_new() is True
+    assert window.tabs.count() == 2
+    assert window.adapter is not adapter
     assert adapter.save_status == SaveStatus.DIRTY
     assert len(adapter.circuit.placements) == 1
-    assert len(ui.save_prompts) == 1
-
-    # 2. User selects Don't Save -> new circuit created, Clean
-    ui.save_prompt_choices = [UserChoice.DONT_SAVE]
-    assert window.commands.handle_new() is True
-    assert adapter.save_status == SaveStatus.CLEAN
-    assert len(adapter.circuit.placements) == 0
-    assert len(ui.save_prompts) == 2
-
-    # Modify circuit again
-    adapter.apply(place_gate(session.circuit, GateType.X, qubit=0, column=1))
-    assert adapter.save_status == SaveStatus.DIRTY
-
-    # 3. User selects Save, but cancels the save file dialog -> aborted
-    ui.save_prompt_choices = [UserChoice.SAVE]
-    ui.save_file_result = None  # user cancelled file dialog
-    assert window.commands.handle_new() is False
-    assert adapter.save_status == SaveStatus.DIRTY
-    assert len(adapter.circuit.placements) == 1
-
-    # 4. User selects Save and provides file path -> saved then new circuit created
-    save_file = tmp_path / "saved_test.qcs"
-    ui.save_prompt_choices = [UserChoice.SAVE]
-    ui.save_file_result = save_file
-    assert window.commands.handle_new() is True
-    assert save_file.exists()
-    assert adapter.save_status == SaveStatus.CLEAN
-    assert len(adapter.circuit.placements) == 0
+    assert window.adapter.save_status == SaveStatus.CLEAN
+    assert not ui.save_prompts
 
 
 @pytest.mark.req("FR-5.1", "FR-5.13", "LC-16")
@@ -157,8 +131,10 @@ def test_failed_open_keeps_old_circuit_and_history(qapp: QApplication, tmp_path:
     assert adapter.can_undo is True
 
 
-@pytest.mark.req("FR-5.11", "FR-5.4", "LC-12", "LC-14")
-def test_open_when_dirty_prompts(qapp: QApplication, tmp_path: Path) -> None:
+@pytest.mark.req("FR-5.4", "FR-5.8", "FR-5.9", "LC-11")
+def test_open_when_dirty_adds_a_document_and_preserves_current(
+    qapp: QApplication, tmp_path: Path
+) -> None:
     session = EditorSession()
     adapter = SessionAdapter(session)
     ui = StubUserInterface()
@@ -174,14 +150,15 @@ def test_open_when_dirty_prompts(qapp: QApplication, tmp_path: Path) -> None:
     adapter.apply(place_gate(session.circuit, GateType.H, qubit=0, column=0))
     assert adapter.save_status == SaveStatus.DIRTY
 
-    # Open with Don't Save
-    ui.save_prompt_choices = [UserChoice.DONT_SAVE]
+    # Open adds the selected file as another tab; no dirty-session prompt is needed.
     ui.open_file_result = target_path
     assert window.commands.handle_open() is True
-    assert adapter.save_status == SaveStatus.CLEAN
-    assert adapter.file_path == target_path
-    assert len(adapter.circuit.placements) == 1
-    assert adapter.circuit.placements[0].gate_type == GateType.X
+    assert window.tabs.count() == 2
+    assert window.adapter.file_path == target_path
+    assert window.adapter.circuit.placements[0].gate_type == GateType.X
+    assert adapter.save_status == SaveStatus.DIRTY
+    assert adapter.circuit.placements[0].gate_type == GateType.H
+    assert not ui.save_prompts
 
 
 @pytest.mark.req("FR-6.11", "FR-6.12", "NFR-3.5")
@@ -205,7 +182,7 @@ def test_import_openqasm_success_and_failure(qapp: QApplication, tmp_path: Path)
     assert adapter.file_path == init_path
     assert len(adapter.circuit.placements) == 1
 
-    # 2. Import valid OpenQASM -> replaces session as new unsaved session
+    # 2. Import valid OpenQASM -> adds a new unsaved session
     valid_qasm = tmp_path / "valid.qasm"
     valid_qasm.write_text(
         'OPENQASM 2.0;\ninclude "qelib1.inc";\nqreg q[2];\nx q[0];\n',
@@ -213,13 +190,17 @@ def test_import_openqasm_success_and_failure(qapp: QApplication, tmp_path: Path)
     )
     ui.open_file_result = valid_qasm
     assert window.commands.handle_import_qasm() is True
-    assert adapter.file_path is None  # no file path
-    assert adapter.baseline is None  # no baseline
-    assert adapter.save_status == SaveStatus.DIRTY
-    assert adapter.simulation_status == SimulationStatus.NONE
-    assert adapter.can_undo is False
-    assert len(adapter.circuit.placements) == 1
-    assert adapter.circuit.placements[0].gate_type == GateType.X
+    imported = window.adapter
+    assert window.tabs.count() == 2
+    assert imported.file_path is None  # no file path
+    assert imported.baseline is None  # no baseline
+    assert imported.save_status == SaveStatus.DIRTY
+    assert imported.simulation_status == SimulationStatus.NONE
+    assert imported.can_undo is False
+    assert len(imported.circuit.placements) == 1
+    assert imported.circuit.placements[0].gate_type == GateType.X
+    assert adapter.file_path == init_path
+    assert adapter.circuit.placements[0].gate_type == GateType.H
 
 
 @pytest.mark.req("FR-6.4", "NFR-3.3")
